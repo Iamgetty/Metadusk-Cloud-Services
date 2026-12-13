@@ -274,3 +274,10 @@ Implemented on the current PR #6 branch:
 
 
 **Verification:** CI run #121 passed on `bc491c7981efcb0e516526b093d67a7f1389624e`; CI run #122 passed on `693af1fe317fd875dc33ec56a8a12c75aee5c527` (type-check, production build and full test suite).
+
+
+### Lifecycle activity integrity refinement
+
+- Activity ordering now uses millisecond precision (`lastActivityAtEpochMs`) so same-second delayed requests cannot move a record's inactivity clock backwards.
+- Lifecycle inventory validates that the ISO activity timestamp exactly matches its stored millisecond epoch; inconsistent metadata aborts candidate generation.
+- Added a negative test for timestamp/epoch mismatch.
