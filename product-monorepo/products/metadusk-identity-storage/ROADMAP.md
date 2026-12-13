@@ -1,427 +1,218 @@
-# Metadusk Identity Storage (MIS) — Product Roadmap
+# Metadusk Identity Storage (MIS) — Master Roadmap
 
 **Product owner:** Metadusk Inc.  
 **Engineering and operations:** Metadusk Cloud Services (MCS)  
 **Canonical workspace:** `product-monorepo/products/metadusk-identity-storage/`  
-**Roadmap status:** Living engineering plan; implementation evidence is tracked in code, tests and linked pull requests.  
-**Release status:** Early implementation. Not production-ready and not commercially available.
+**Current release state:** Early implementation; not production-ready and not commercially available.  
+**Roadmap authority:** This file is the single sequencing source for MIS delivery. Older dated progress notes are historical evidence, not a competing task queue.
 
-This roadmap is the working source of truth for sequencing MIS delivery. A phase is not complete because a document or interface exists: completion requires implementation, automated tests, security review, operational evidence and an explicit release decision.
+## 1. Product boundary
 
-## Product boundaries — non-negotiable
+MIS is an MCS-owned managed, multi-tenant store for approved identity-related records and metadata. Customers use a versioned HTTPS API/SDK. They never receive DynamoDB access or AWS credentials. Tenant identity is derived from verified server-side authentication context.
 
-MIS is managed, multi-tenant storage for approved identity-related records and metadata. MCS owns engineering, operations, availability, pricing, support and lifecycle. MIVC may integrate through optional, explicit, versioned provider contracts; MIS must not become mandatory to MIVC.
+MIS is not IAM, an identity provider, authentication/MFA, KYC/AML, a verification decision engine, or a trust service. DII, MIVC and MTS retain their separate responsibilities; MIS is optional to other Metadusk products. Passwords/hashes, MFA/recovery secrets, private signing keys, access/session tokens and equivalent authentication secrets are prohibited. Raw identity documents remain out of scope until a separately approved object-storage, scanning, encryption, authorization and retention design exists.
 
-MIS does not provide IAM, authentication, identity-provider issuance, KYC/AML decisions or trust decisions. DII and MTS remain separate. MIS must never store passwords/hashes, MFA or recovery secrets, private signing keys, access/session tokens or equivalent authentication secrets. Raw identity documents require a separately approved object-storage design with scanning, encryption, access controls and retention.
+## 2. Repository and pull-request control
 
-All customer access is through a versioned HTTPS API/SDK. Customers never receive direct DynamoDB access or AWS credentials. Tenant identity comes only from verified server-side authentication context.
+The canonical product workspace currently exists on the open PR branch, not yet on `main`.
 
-## Current implementation baseline
+| PR | Purpose | Current state | Direction |
+|---|---|---|---|
+| [#1](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/1) | Repository foundation/governance | Merged | Accepted baseline |
+| [#2](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/2) | Initial MCS product monorepo and MIS workspace | Merged | Historical scaffold; later superseded by canonical path |
+| [#3](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/3) | Adopt product monorepo and catalogue MCS services | Merged | Accepted repository structure |
+| [#4](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/4) | Initial MIS data/API/security documents under `services/storage/mis/` | Open, independent, stale path | Superseded for implementation sequencing; do not merge |
+| [#5](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/5) | Move MIS into canonical `product-monorepo/products/` workspace | Open, based on `main` | Merge prerequisite |
+| [#6](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/6) | MIS API, DynamoDB, lifecycle, metering and restore implementation | Open, based on PR #5 branch | Merge only after #5 and explicit approval |
 
-The following is present on the current MIS implementation branch and has automated coverage where noted:
+**Rules:** PR #5 → PR #6 is the only active merge chain. Do not merge PR #4 or recreate its files in the canonical workspace. Keep `services/storage/mis/` as a pointer/documentation location only; implementation belongs in the canonical product directory. No PR merge, AWS provisioning, paid retrieval or deployment without explicit approval.
 
-- Tenant-scoped record create, read, update and delete service/API.
-- JWT validation using configured HTTPS JWKS, issuer and audience checks, and RS256/ES256 allowlist.
-- Scope checks, tenant derivation from verified claims, request size limits, optimistic concurrency and conditional writes.
-- Cursor-paginated identity record listing using DynamoDB `Query`; no table Scan or GSI.
-- Internal tenant metadata/lifecycle service with versioned transitions and MCS-only authorization boundary; not exposed as a public admin route.
-- Atomic storage-byte quota admission on create/update/delete transactions.
-- Atomic monthly request admission: one DynamoDB transaction writes a durable PENDING usage event, checks ACTIVE tenant metadata and increments the UTC monthly counter under the tenant's configured request limit.
-- Public API admits create/read/list/update/delete requests before invoking record operations; the usage ledger fails closed if admission cannot be committed.
-- Stable X-Request-ID idempotency prevents duplicate admission and rejects replay rather than re-executing the operation; response replay is not yet implemented.
-- Tenant provisioning supports an MCS-assigned monthlyRequestLimit; null means unlimited.
-- Suspended-tenant storage reconciliation primitive with dry-run/apply, MCS-verified identity inventory, Query-only traversal and conditional aggregate replacement.
-- Leased usage outbox worker primitive: tenant-partition Query pagination, conditional processing leases, crash lease recovery, at-least-once delivery contract, exponential retry scheduling and bounded DEAD_LETTER terminal state. A concrete downstream sink and scheduler are not configured.
-- Node container, non-root runtime, CI typecheck/build/test workflow and client/operations documentation.
+**Latest checked branch verification:** PR #6 head `5adac10b8b694ba59ae6e6969dfbaf9794e59a8e`; CI run #239 passed type-check, production build and tests. Earlier runs #231–#238 failed during the restore-worker iteration; #239 is the passing verification on the current head. CI success proves the repository checks only, not AWS integration or production readiness.
 
-**Latest recorded verification:** CI run #75 passed on commit `1168bba56e16b1e1321ef9df265881271f97d581` (type-check, production build and full tests), including the leased usage outbox worker and its retry/dead-letter tests. CI evidence is branch-level only, not production qualification.
+## 3. Delivery stages and batches
 
-**PR sequence:** [PR #5 — canonical product workspace](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/5) is open against `main`; [PR #6 — core implementation](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/6) is open and stacked on PR #5. Neither is merged. Keep this dependency order; do not merge or deploy without explicit approval.
+Each batch has one bounded outcome. A batch is not complete merely because a type or interface exists. Completion requires implementation, relevant tests, exact-head CI, documentation alignment and its stated evidence. Do not reopen completed batches unless a new test, defect or changed requirement demonstrates a real gap.
 
-## Roadmap phases
+### Stage 0 — Product definition and repository control
+**Status: Definition complete; merge/acceptance gate outstanding.**
 
-### Phase 0 — Product definition and repository placement
-**Status: Implemented in open PRs; merge gate outstanding.**
+| Batch | Work | Status |
+|---|---|---|
+| 0.1 | Define product purpose, ownership, customer model, exclusions and MIVC/DII/MTS boundaries | DONE |
+| 0.2 | Establish canonical product-monorepo location and pointer directory | IMPLEMENTED IN PR #5; awaiting merge |
+| 0.3 | Reconcile PR history and remove duplicate/competing implementation paths | REVIEWED; PR #4 identified as superseded; do not merge |
+| 0.4 | Keep roadmap, architecture and implementation status aligned | IN PROGRESS — this document update |
 
-- [x] Define MIS purpose, owner, customer model and boundaries.
-- [x] Define data model, threat model, initial API contract and client journey.
-- [x] Establish canonical product workspace and pointer from storage capability folder.
-- [ ] Review and merge PR #5, then PR #6, in dependency order after explicit approval.
-- [ ] Reconcile any conflicting repository-level layout documentation after the PR sequence is accepted.
+**Exit gate:** canonical path accepted; one implementation location; PR dependency order clear.
 
-**Exit gate:** approved canonical path and product boundary; no duplicate product implementation elsewhere.
+### Stage 1 — Secure customer record API and hot storage
+**Status: Core implementation present; security qualification remains.**
 
-### Phase 1 — Secure record API and persistence core
-**Status: Implemented on PR #6 branch; additional security qualification required.**
+| Batch | Work | Status |
+|---|---|---|
+| 1.1 | Record create/read/update/delete domain service and DynamoDB adapter | IMPLEMENTED |
+| 1.2 | Tenant-derived authorization, JWT/JWKS validation, scopes, prohibited-secret validation, optimistic concurrency | IMPLEMENTED; independent security review pending |
+| 1.3 | Query-only identity pagination, request limits, customer-safe record projection and audit events | IMPLEMENTED; API contract conformance review pending |
+| 1.4 | Foreign-tenant HTTP negative tests for GET/list/update/delete and authorization edge cases | PARTIAL — service-level isolation exists; complete HTTP matrix pending |
+| 1.5 | Validate DynamoDB expressions/transactions, concurrent writes and stale-version races against an isolated AWS test environment | NOT STARTED — requires approval and isolated test plan |
+| 1.6 | JWKS rotation/cache refresh, token expiry/clock skew, distributed throttling and OpenAPI/server conformance | NOT STARTED |
 
-- [x] Implement record create/read/update/delete use cases and DynamoDB adapter.
-- [x] Add identity-scoped cursor pagination with no Scan.
-- [x] Validate input and reject prohibited authentication-secret fields.
-- [x] Verify JWT signature, issuer, audience and permitted algorithm using remote JWKS.
-- [x] Derive tenant from verified claims; enforce scopes and optimistic concurrency.
-- [x] Add API integration and authentication tests.
-- [x] Add service-level isolation tests proving tenant ownership is derived from authenticated context, cross-tenant records are hidden, list results are filtered, and read/write scopes are separate.
-- [ ] Extend the isolation matrix to include update/delete attempts against foreign-tenant identifiers through the HTTP API.
-- [ ] Validate DynamoDB transaction/expression behavior against an isolated AWS test environment after approval; unit fakes alone are not AWS integration proof.
-- [x] Align JWT tenant claim validation with the control-plane-generated `tnt_` tenant ID namespace. This fixed a mismatch that would otherwise have caused every real API usage event to fail usage-ledger validation; also aligned accepted request-ID lengths with metering idempotency-key validation.
-- [ ] Review key rotation, JWKS cache/refresh behavior, token expiry/clock skew, request correlation and distributed throttling.
-- [ ] Validate OpenAPI contract against actual server behavior, including error responses and pagination.
+**Exit gate:** complete cross-tenant HTTP matrix, contract tests, concurrency tests and independent security review. Unit fakes are not evidence of real DynamoDB behavior.
 
-**Exit gate:** independent security review, cross-tenant negative tests and reproducible integration evidence.
+### Stage 2 — MCS tenant control plane and organisation onboarding
+**Status: Domain modules exist; operational workflow is not connected.**
 
-### Phase 2 — Tenant control plane and onboarding
-**Status: Core lifecycle module implemented; operator workflow not implemented.**
+| Batch | Work | Status |
+|---|---|---|
+| 2.1 | Tenant metadata schema, lifecycle states, conditional version changes and storage/request limits | IMPLEMENTED |
+| 2.2 | Internal MCS tenant-management authorization boundary | DOMAIN CHECKS IMPLEMENTED; trusted MCS identity integration pending |
+| 2.3 | Authenticated operator workflow for provision, activate, suspend, resume and deletion-pending | NOT IMPLEMENTED |
+| 2.4 | Organisation review, service-plan approval, region/retention/quota assignment and operator audit | NOT IMPLEMENTED |
+| 2.5 | Server-side application registration and credential issuance integration with DII/approved issuer | CONTRACT/PROVIDER DECISION PENDING; MIS must not issue credentials |
+| 2.6 | Customer onboarding/support hand-off and tenant lifecycle runbook | NOT IMPLEMENTED |
 
-- [x] Define tenant lifecycle and metadata persistence.
-- [x] Enforce MCS-only tenant-management scope in the domain service.
-- [x] Add optimistic version transitions and lifecycle tests.
-- [ ] Define and approve MCS internal workload identity and operator authorization.
-- [ ] Build authenticated internal tenant provisioning/suspension/resume/deletion workflow; never expose it through customer JWT routes.
-- [ ] Define organisation verification, service-plan approval, region selection, retention and quota assignment.
-- [ ] Define application registration and credential issuance integration with DII or another approved machine-identity issuer. MIS must not issue credentials.
-- [ ] Add operator audit trail, approval controls, idempotency and support procedures.
+**Exit gate:** an authorised MCS operator can onboard and manage a tenant end-to-end without direct database edits or customer-controlled tenant identifiers.
 
-**Exit gate:** an authorised MCS operator can onboard and manage a tenant end-to-end without manual database edits or customer-controlled tenant identifiers.
+### Stage 3 — Usage metering, quotas and request reliability
+**Status: Atomic admission and quota primitives implemented; operational delivery/recovery remains.**
 
-### Phase 3 — Usage metering, quotas and reconciliation
-**Status: Atomic request admission and leased outbox worker primitive implemented on PR #6 branch; sink/scheduler integration and reconciliation outstanding.**
+| Batch | Work | Status |
+|---|---|---|
+| 3.1 | Atomic monthly request admission and tenant request limit | IMPLEMENTED |
+| 3.2 | Atomic stored-byte accounting for record create/update/delete | IMPLEMENTED |
+| 3.3 | Suspended-tenant storage aggregate reconciliation | IMPLEMENTED as a guarded service; operator workflow/periodic operation pending |
+| 3.4 | Durable usage outbox, leases, retry/backoff and dead-letter state | IMPLEMENTED as a worker primitive |
+| 3.5 | Approved downstream sink, scheduler, trusted tenant inventory and dead-letter review/replay | NOT IMPLEMENTED |
+| 3.6 | Request response replay/recoverable state after admission but before operation completion | NOT IMPLEMENTED — current duplicate request returns 409; no response replay |
+| 3.7 | Usage/counter reconciliation, drift alerts, tenant usage reporting and operator view | NOT IMPLEMENTED |
+| 3.8 | Commercial allowance/overage rules and billing integration | PRODUCT/COMMERCIAL DECISION PENDING; no billing or payment collection exists |
 
-- [x] Define usage events, monthly aggregates and storage-byte accounting.
-- [x] Couple storage byte changes atomically to record create/update/delete.
-- [x] Move all five public record operations to pre-operation request admission; authenticated, supported requests are counted even if the later record operation fails.
-- [x] Add suspended-tenant storage reconciliation with dry-run/apply and verified identity inventory.
-- [x] Replace best-effort post-operation metering with a transactional durable usage event and monthly counter admission; the API fails closed if admission cannot be committed.
-- [x] Define request-count semantics as authenticated, admitted requests, UTC month boundaries, stable request IDs and duplicate rejection.
-- [x] Implement atomic monthly request quota admission under concurrency using a conditional counter update in the same transaction as the durable event.
-- [ ] Implement response replay or a recoverable request state machine for retries after admission but before operation completion.
-- [x] Build the leased pending-event delivery runner with idempotent-sink contract, conditional claims, retry/backoff and bounded dead-letter state.
-- [ ] Connect an approved downstream sink and scheduler/tenant inventory source; add dead-letter review/replay and delivery observability.
-- [ ] Add reconciliation for usage events/monthly counters and operational drift alerts.
-- [ ] Add tenant usage reporting API/internal operator view with privacy-safe aggregates.
-- [ ] Define included allowances, overage behavior, suspension thresholds and customer-visible quota errors. No billing charges are included without a separately approved commercial design.
+**Exit gate:** recoverable request semantics, reconciled counters, observable outbox delivery and proven quota behavior. No invoice/payment work before commercial approval.
 
-**Exit gate:** no silent metering gaps, duplicate counts or concurrent quota oversubscription; reconciled reports and tested quota boundaries.
+### Stage 4 — Tiered storage, archival and restore
+**Status: Lifecycle controls, cold archive adapter and standalone restore worker implemented; warm tier and customer-safe archive reads are not complete.**
 
-### Phase 4 — Retention, export, deletion and data lifecycle
-**Status: Not implemented.**
+Approved direction:
+- **Hot:** existing DynamoDB Standard table.
+- **Warm:** separate DynamoDB Standard-IA table. DynamoDB table class applies to the whole table, not individual items.
+- **Cold:** S3 Glacier storage classes with asynchronous retrieval where required.
 
-- [ ] Define record-level retention classes, legal holds, tenant policy precedence and TTL semantics.
-- [ ] Implement policy evaluation and scheduled expiration without relying on DynamoDB TTL as the sole enforcement/audit mechanism.
-- [ ] Implement tenant export with pagination, integrity manifest, encryption, access audit and resumability.
-- [ ] Implement tenant deletion workflow: suspend, block writes, enumerate all partitions, export/hold where required, delete records and usage data according to policy, verify completion, then mark terminal state.
-- [ ] Define deletion grace/cancellation rules and handling of backups/replicas.
-- [ ] Add evidence reports for export/deletion and tests for partial failure/retry.
-- [ ] Keep raw identity documents outside this table until the separate object-storage architecture is approved.
+| Batch | Work | Status |
+|---|---|---|
+| 4.1 | Lifecycle evaluator: trusted activity, MCS approval, legal hold, retention expiry and raw-document exclusion | IMPLEMENTED |
+| 4.2 | Record activity tracking, complete Query-only inventory and verified suspended-tenant activity backfill | IMPLEMENTED |
+| 4.3 | MCS lifecycle policy resolver and two-person policy approval domain module | IMPLEMENTED; trusted MCS operator authentication/route/runbook pending |
+| 4.4 | Durable lifecycle operation ledger and resumable copy/verify/commit orchestration | IMPLEMENTED and tested |
+| 4.5 | S3 Glacier object adapter: hashed object references, SSE-KMS, checksums, metadata verification and restore request/status helpers | IMPLEMENTED as adapter; bucket/KMS/IAM configuration not provisioned or verified |
+| 4.6 | DynamoDB source transition adapter and atomic source marker/archive-manifest write | IMPLEMENTED; source payload cleanup deliberately blocked |
+| 4.7 | Durable restore ledger, tenant-authorized restore API/status endpoint and standalone leased restore worker | IMPLEMENTED; CI verified |
+| 4.8 | Warm DynamoDB Standard-IA repository, table design, movement adapter and reconciliation | NOT IMPLEMENTED |
+| 4.9 | Archive-aware GET/list routing and customer-visible restored-record read path | NOT IMPLEMENTED — current source payload remains the customer read path |
+| 4.10 | Safe rehydration/version conflict handling and temporary restored-copy expiry/cleanup worker | NOT IMPLEMENTED |
+| 4.11 | Retrieval tier/cost estimate and customer disclosure before any billable retrieval | NOT IMPLEMENTED |
+| 4.12 | Enable source payload cleanup only after archive reads, rehydration, restore expiry and recovery tests pass | BLOCKED BY 4.8–4.11 |
 
-**Exit gate:** tested end-to-end retention/export/deletion with verifiable completion and legal-hold safeguards.
+**Critical safety state:** archival currently writes/verifies an S3 destination and records an `ARCHIVE_PENDING_CLEANUP` marker/manifest. The original DynamoDB payload remains. The restore worker verifies the archive record and marks the temporary archive copy available only while the original source/version still exists; it does not yet rehydrate or route customer reads to S3. Never remove the source payload before batches 4.8–4.11 are complete and tested.
 
-### Phase 5 — Production infrastructure and security hardening
-**Status: Design notes only; no production infrastructure verified.**
+**Exit gate:** hot/warm/cold movement, restore and customer read behavior are end-to-end tested with crash recovery, integrity checks, version conflict handling and no data loss. No live Glacier retrievals until approved.
 
-- [ ] Reconcile the user-reported DynamoDB table and settings against reviewed IaC; do not assume PITR, deletion protection, encryption or IAM attachment exists.
-- [ ] Define dedicated workload identity and least-privilege IAM for exact table actions.
-- [ ] Verify encryption at rest, TLS in transit, key ownership/rotation and separation of duties.
-- [ ] Implement API hosting, private networking where appropriate, WAF/API gateway, distributed throttling and health/readiness probes.
-- [ ] Centralise structured audit/security logs with access control, retention and alerting.
-- [ ] Implement backup/restore, point-in-time recovery validation, recovery objectives and restore drills.
-- [ ] Add dependency/container scanning, SBOM/provenance, secret scanning, SAST and DAST gates.
-- [ ] Add load, throttling, abuse, failure-injection and cost tests.
-- [ ] Document incident response, on-call ownership, runbooks, rollback and disaster recovery.
-- [ ] Obtain independent penetration test and remediate findings.
+### Stage 5 — Retention, export, deletion and privacy governance
+**Status: Not implemented as an end-to-end customer workflow.**
 
-**Exit gate:** approved architecture, verified cloud configuration, successful restore/security exercises and operational readiness sign-off.
+| Batch | Work | Status |
+|---|---|---|
+| 5.1 | Record/tenant retention classes, policy precedence, legal holds and expiry semantics | PARTIAL — lifecycle policy metadata exists; full retention execution remains |
+| 5.2 | Scheduled retention enforcement and auditable expiry decisions | NOT IMPLEMENTED |
+| 5.3 | Tenant export with pagination, encryption, integrity manifest, resumability and audit | NOT IMPLEMENTED |
+| 5.4 | Tenant deletion state machine across hot, warm, cold, usage, manifests and backups | NOT IMPLEMENTED |
+| 5.5 | Grace/cancellation rules, legal hold exceptions and backup/replica treatment | NOT IMPLEMENTED |
+| 5.6 | Evidence reports, partial-failure recovery and deletion verification | NOT IMPLEMENTED |
+| 5.7 | Separate raw identity-document storage architecture, if required | SEPARATE APPROVAL REQUIRED; excluded from current MIS table |
 
-### Phase 6 — Client SDKs, support and commercial readiness
-**Status: Not implemented.**
+**Exit gate:** tested export and deletion across every tier and operational copy, with legal-hold protection and verifiable completion evidence.
 
-- [ ] Finalise stable versioned API and error/idempotency contract.
-- [ ] Build and publish supported server-side SDKs and sample integrations.
-- [ ] Provide sandbox/test tenant lifecycle and non-production test data.
-- [ ] Implement customer usage/support visibility and support escalation.
-- [ ] Approve service plans, pricing, quotas, data residency options, SLA/SLO and support commitments.
-- [ ] Publish onboarding, security, privacy, data-processing and service documentation.
-- [ ] Complete customer acceptance testing and provider conformance tests.
+### Stage 6 — Production infrastructure, security and operations
+**Status: Design guidance exists; production environment has not been independently verified.**
 
-**Exit gate:** an external organisation can onboard, integrate, monitor, export and request support using documented supported workflows.
+| Batch | Work | Status |
+|---|---|---|
+| 6.1 | Reconcile reported DynamoDB table/settings and import reviewed IaC | NOT STARTED — table existence/configuration remains user-reported, not verified here |
+| 6.2 | Dedicated workload identity, least-privilege IAM, KMS, TLS and key rotation | NOT STARTED |
+| 6.3 | S3 bucket policy, versioning/retention, KMS policy, logging and Glacier controls | NOT STARTED |
+| 6.4 | API hosting, private networking, gateway/WAF, distributed rate limiting and health/readiness | NOT STARTED |
+| 6.5 | Central logs, audit retention, metrics, alerts, cost budgets and abuse monitoring | NOT STARTED |
+| 6.6 | PITR/backup, restore drills, RTO/RPO, disaster recovery and incident runbooks | NOT STARTED |
+| 6.7 | SAST, dependency/secret/container scanning, SBOM/provenance, DAST and penetration test | PARTIAL — CI typecheck/build/test exists; security pipeline and independent testing pending |
+| 6.8 | Load, failure injection, throttling, resilience and cost qualification | NOT STARTED |
 
-### Phase 7 — Controlled launch and ongoing operations
+**Exit gate:** approved IaC and threat model, verified cloud configuration, tested recovery, operational ownership and independent security sign-off. No AWS changes without explicit approval.
+
+### Stage 7 — SDKs, developer experience and commercial readiness
+**Status: Documentation/API foundation only.**
+
+| Batch | Work | Status |
+|---|---|---|
+| 7.1 | Freeze versioned API, error, pagination, idempotency and lifecycle contracts | PARTIAL — OpenAPI exists; conformance and response replay remain |
+| 7.2 | Supported server-side SDKs and sample integrations | NOT IMPLEMENTED |
+| 7.3 | Sandbox tenant and synthetic test data workflow | NOT IMPLEMENTED |
+| 7.4 | Customer usage, support, export and retention controls | NOT IMPLEMENTED |
+| 7.5 | Pricing, allowances, overages, residency options, SLA/SLO and support commitments | NOT APPROVED |
+| 7.6 | Privacy/security pack, data processing terms, subprocessor list and service documentation | NOT IMPLEMENTED |
+| 7.7 | External customer acceptance and provider conformance tests | NOT IMPLEMENTED |
+
+**Exit gate:** an external organisation can onboard, integrate, operate, monitor, export and obtain support through documented supported workflows.
+
+### Stage 8 — Pilot and controlled launch
 **Status: Not started.**
 
-- [ ] Run internal pilot with synthetic/non-production data.
-- [ ] Complete production-readiness review and named operational ownership.
-- [ ] Approve launch scope, regions, tenant limits and rollback plan.
-- [ ] Launch to a limited cohort with monitored capacity, cost, latency, error and isolation metrics.
-- [ ] Expand availability only after pilot exit criteria are met.
-- [ ] Maintain version compatibility, security patching, restore drills, quota reconciliation and customer communications.
-
-**Exit gate:** explicit launch approval; passing operational and security criteria; no unresolved critical/high findings.
-
-## Immediate execution queue
-
-Work in this order; avoid jumping ahead to billing or launch:
-
-1. Continue the focused review of PR #6; tenant namespace mismatch is fixed and service-level isolation tests pass. Keep PR #5 → PR #6 dependency intact.
-2. Complete cross-tenant HTTP tests and DynamoDB integration qualification, including concurrent monthly admission and stale metadata/version races.
-3. Connect the leased outbox runner to an approved sink and scheduler, then implement response replay/recovery semantics and usage-counter reconciliation.
-4. Build the authenticated MCS operator workflow and organisation/application onboarding contracts.
-5. Implement retention, export and deletion workflows.
-6. Only then undertake production infrastructure, security qualification, SDKs and launch readiness.
-
-## Explicitly out of scope until separately approved
-
-- Creating or changing AWS resources, paid services or production infrastructure.
-- Attaching IAM policies or changing account permissions without verified workload identity and approval.
-- Deploying a public API or claiming production availability.
-- Billing/payment collection or publishing prices.
-- Storing authentication secrets or raw identity documents in the MIS DynamoDB table.
-- Making MIS mandatory to MIVC, DII or MTS.
-
-## Definition of done for every phase
-
-A phase is complete only when its code is in the canonical workspace, automated tests cover success/failure/security boundaries, CI passes on the exact commit, documentation and runbooks match behavior, operational/security dependencies are identified, and the phase exit gate is evidenced. PR merge, infrastructure provisioning and production release are separate approval decisions.
-
-
-## Latest architecture decision — tiered storage (2026-12-13)
-
-**Direction approved:** MIS will use a three-tier storage architecture:
-- **Hot:** existing operational DynamoDB Standard table.
-- **Warm:** a separate DynamoDB Standard-IA table for records that still require DynamoDB millisecond access.
-- **Cold:** Amazon S3 Glacier for long-term archive with asynchronous restoration.
-
-DynamoDB table class applies to the whole table, not individual items. Standard and Standard-IA cannot be assigned per item in one table. A separate warm table and a reviewed cross-table movement protocol are therefore required; do not change the existing operational table's class to simulate item-level tiering.
-
-Implementation now includes:
-- `src/storage-lifecycle.ts`: pure lifecycle policy evaluator; it does not access AWS or move data.
-- `tests/storage-lifecycle.test.ts`: tests for hot→warm, cold eligibility, legal holds, expired retention, raw-document exclusion, missing access history and invalid thresholds.
-- `docs/STORAGE-LIFECYCLE-AND-ARCHIVAL.md`: tier architecture, safe movement protocol, restore contract, security and remaining work.
-
-Safety rules: trusted last-access time and MCS archival approval are required; legal holds block movement; expired retention goes to deletion/legal review rather than archival; raw identity documents remain excluded pending a separately approved object-storage design. Missing last-access history fails closed.
-
-**Not implemented:** cross-tier data movement, restore API/worker, trusted access-event capture, warm table, S3 bucket, IAM, scheduler or AWS resources. No provisioning or paid retrieval was performed.
-
-### Immediate execution queue update
-
-1. Complete storage lifecycle policy tests and CI verification on the current branch.
-2. Implement trusted last-access event capture and reconciliation without storing identity payloads in usage events.
-3. Design and test an idempotent copy → verify digest/metadata → conditional source transition → source cleanup protocol, including crash recovery.
-4. Define separate Standard-IA table and S3 object layout/IaC for review; do not provision without approval.
-5. Implement asynchronous restore operations and then cross-tier export/deletion safeguards.
-6. Continue the previously listed request recovery/replay and usage-counter reconciliation work; these remain open.
-
-
-### Storage transition coordinator continuation (2026-12-13)
-
-Implemented on the MIS branch:
-- `src/storage-transition.ts` coordinates a lease-protected copy → verify → conditional source transition → source-payload cleanup workflow through a repository interface.
-- Computes SHA-256 over canonicalized tenant, identity, record ID, version, schema version and record data.
-- Refuses cleanup if destination verification fails, source version changed, or conditional transition commit conflicts.
-- Supports resuming a source already marked TRANSITIONED by verifying destination digest before retrying cleanup.
-- Added six protocol tests covering digest stability, operation ordering, busy lease, destination corruption, source/commit conflict and resumed cleanup.
-
-**Boundary:** this is a tested orchestration contract, not a concrete DynamoDB/S3 implementation. Durable lease storage, destination adapters, actual object references, transition audit events and scheduler remain outstanding. CI runs #82 and #83 passed for the source and validation fix. Run #84 is validating the new transition tests; final test verification is pending.
-
-Next: complete CI #84, then implement a durable lifecycle operation ledger and concrete repository adapters only after the Standard-IA table and S3 object layout are reviewed. No AWS resources have been created.
-
-
-### Durable lifecycle operation ledger (2026-12-13)
-
-Implemented on the current PR #6 branch:
-- Added `src/lifecycle-operation-ledger.ts`, a DynamoDB adapter using the existing MIS table and tenant partition.
-- Operation keys use `PK=TENANT#<tenant-id>` and `SK=LIFECYCLE#TRANSITION#<transition-id>`.
-- Ledger stores only identifiers, stage, attempt count, leases, timestamps, digest/destination metadata and bounded error codes; it never stores record payloads.
-- Operation creation is idempotent for the same immutable operation parameters and rejects transition-ID reuse with a different operation.
-- Conditional leases prevent concurrent workers and permit recovery after lease expiry.
-- Ordered, lease-guarded stages: REQUESTED → COPYING → DESTINATION_VERIFIED → SOURCE_COMMITTED → COMPLETED.
-- Release preserves the last completed stage for retry; completed operations cannot be claimed again.
-- Added `createLifecycleOperationLedger()` factory and ten tests for idempotency, key scoping, payload exclusion, conflicts, lease contention/recovery, stage ordering, ownership and completion.
-
-**Remaining integration:** the archival transition coordinator is not yet wired to advance the durable ledger alongside each copy/verify/commit/cleanup operation. That integration must define crash recovery across both state stores and ensure source cleanup cannot occur unless the ledger and source transition agree. Concrete warm/cold storage adapters and AWS integration qualification remain outstanding. No cloud resources were provisioned.
-
-
-### Durable ledger integration with archival transition worker (2026-12-13)
-
-- Extended `executeStorageTransition()` with progress checkpoints at copy start, destination verification, source commit and source cleanup.
-- Added `executeDurableStorageTransition()` to create/reuse the immutable operation, claim the durable lease, coordinate the source repository lease and checkpoint the ledger through REQUESTED → COPYING → DESTINATION_VERIFIED → SOURCE_COMMITTED → COMPLETED.
-- Recovery path verifies an already-transitioned source's destination before retrying source cleanup; it does not blindly repeat a copy or source commit.
-- Destination verification failure leaves the durable checkpoint at COPYING and retains source payload.
-- Added four integration tests for ordered stage progression, verification failure recovery checkpoint, recovery from a source-committed state and competing-worker rejection.
-
-**Current boundary:** durable ledger and worker orchestration are implemented and tested, but actual DynamoDB source-record lease/transition operations and concrete Standard-IA/S3 Glacier adapters are still ports. No AWS resources or paid retrievals have been created.
-
-### Trusted per-record activity tracking (2026-12-13)
-
-- Renamed lifecycle inactivity input from `lastAccessedAt` to `lastActivityAt`, because both reads and writes must prevent premature archival.
-- Added `src/record-activity.ts` with a DynamoDB tracker storing a separate tenant-scoped `ACTIVITY#RECORD#<record-id>` item in the existing identity partition.
-- Activity timestamps are monotonic; delayed older requests cannot move the timestamp backwards.
-- Wired the tracker into production API service construction and record create/read/list/update operations. The tracker stores metadata only and does not mutate record versions or expose lifecycle metadata in API payloads.
-- Activity metadata failure is fail-closed when the tracker is configured. Existing records without a trusted marker remain ineligible for age-based archival until observed or independently reconciled by MCS.
-- Added tracker tests and service tests covering create/read/list/update activity capture, tenant isolation, payload exclusion and monotonic updates.
-
-**Remaining:** lifecycle inventory must join record items with activity markers and verify completeness; existing records need a verified baseline before they can be aged into warm/cold tiers. No AWS resources were created.
-
-
-### Verified lifecycle candidate inventory (2026-12-13)
-
-- Added `src/storage-lifecycle-inventory.ts` to assemble lifecycle candidates from an MCS-attested complete identity inventory.
-- Uses strongly consistent, paginated DynamoDB `Query` operations scoped to each tenant/identity partition for `RECORD#` and `ACTIVITY#RECORD#` items; no table Scan.
-- Joins per-record `lastActivityAt` metadata and validates tenant, identity, entity type and timestamp.
-- Requires a verified MCS policy resolver to supply legal hold, retention-expiry, archival-approval and raw-document classification for every record. Missing or unverified metadata fails closed.
-- Records with missing activity markers remain ineligible for age-based tier transitions.
-- Added tests for pagination, activity joins, query-only behavior, attested inventory requirements, duplicate identity rejection, invalid page sizes, missing policy metadata and tenant/identity mismatch.
-- Added `createStorageLifecycleInventory()` factory. The reader is read-only and emits HOT candidates from the existing operational table.
-
-**Remaining:** MCS policy resolver implementation, production inventory source/attestation, activity-marker backfill for existing records, warm/cold inventory adapters and actual transition adapters. No AWS resources were created.
-
-
-**Verification:** CI run #121 passed on `bc491c7981efcb0e516526b093d67a7f1389624e`; CI run #122 passed on `693af1fe317fd875dc33ec56a8a12c75aee5c527` (type-check, production build and full test suite).
-
-
-### Lifecycle activity integrity refinement
-
-- Activity ordering now uses millisecond precision (`lastActivityAtEpochMs`) so same-second delayed requests cannot move a record's inactivity clock backwards.
-- Lifecycle inventory validates that the ISO activity timestamp exactly matches its stored millisecond epoch; inconsistent metadata aborts candidate generation.
-- Added a negative test for timestamp/epoch mismatch.
-
-
-### Existing-record activity baseline backfill
-
-- Added `src/storage-activity-backfill.ts` and `createStorageActivityBackfillService()` for MCS-controlled activity baseline reconciliation.
-- Requires both a complete MCS-attested identity inventory and an independently verified activity baseline with exactly one entry per record.
-- Requires tenant SUSPENDED state; checks status before inventory and again before each write.
-- Supports DRY_RUN/APPLY, rejects missing/duplicate/unknown/future-dated baseline entries, and only writes missing markers or advances them when the verified baseline is newer.
-- Writes use the monotonic millisecond-precision activity tracker and are idempotent, so partial runs can be safely retried.
-- Added tests for dry-run, apply, tenant suspension, attestation, completeness, unknown records, invalid/future timestamps and duplicates.
-
-**Operational caveat:** MCS must keep the tenant suspended until the job completes and is reviewed. Tenant status and activity marker writes are not yet guarded by a single cross-item transaction; the operator workflow must prevent concurrent resume. No records are archived or deleted by this backfill.
-
-
-### Atomic tenant-state guard for activity backfill
-
-- Added `recordActivityForSuspendedTenant()` to the DynamoDB activity tracker.
-- Each backfill marker write now uses one DynamoDB transaction containing a condition check for tenant `SUSPENDED` status and the exact metadata version, plus the monotonic activity-marker update.
-- A concurrent tenant resume or metadata version change cancels the marker write; the backfill service also rechecks tenant metadata between writes and stops on drift.
-- Updated the backfill operational documentation and tests to reflect the stronger guard.
-
-
-### MCS lifecycle policy metadata resolver
-
-- Added `src/lifecycle-policy-resolver.ts` and `createLifecyclePolicyMetadataResolver()`.
-- Performs strongly consistent tenant-partition `Get` for per-record policy metadata.
-- Requires exact tenant/identity/record ownership, APPROVED state, approver, valid approval timestamp, positive policy version and complete policy flags.
-- Calculates retention expiry from explicit `retentionExpiresAt`; malformed, pending, missing or mismatched policy records fail closed.
-- Added resolver tests for approved policies, expiry, missing/pending state, ownership mismatch, malformed timestamps and invalid versions.
-
-**Remaining:** MCS lifecycle policy authoring/approval workflow, operator authorization and audit trail are not yet implemented. Resolver is read-only; no policy record can be approved by a customer-facing route.
-
-
-### MCS lifecycle policy authoring and two-person approval
-
-- Added `src/lifecycle-policy-control-plane.ts` and `createLifecyclePolicyControlPlane()` as an internal MCS-only policy authoring module.
-- Submission/revision requires `mcs.mis.lifecycle.policies.manage`, uses the verified MCS tenant context, and atomically writes a PENDING policy plus audit item.
-- Approval requires `mcs.mis.lifecycle.policies.approve`, expected version, PENDING status and a different operator from the submitter; policy approval and audit event commit in one DynamoDB transaction.
-- Revisions return policy to PENDING and clear old approval; stale versions and transaction conflicts fail closed.
-- Policy resolver only treats approved, ownership-validated policy metadata as verified.
-- Added tests for atomic submission/audit, optimistic revision, two-person approval, self-approval rejection, scopes and invalid timestamps.
-
-**Remaining:** MCS workload identity validation, operator session/role issuance, internal route and operational approval workflow are not wired. The module is not exposed through the customer API.
-
-
-### Durable asynchronous Glacier restore ledger
-
-- Added `src/storage-restore-ledger.ts` and `createStorageRestoreLedger()` using the existing MIS table.
-- Tenant-scoped, idempotent restore operation creation keyed by restore ID and immutable archive/version/request fingerprint.
-- Supports asynchronous Glacier Flexible Retrieval and Deep Archive classes with REQUESTED, RESTORING, AVAILABLE, FAILED and EXPIRED states.
-- Conditional leases, expired-lease recovery, retry scheduling, bounded attempts/dead-letter failure, and temporary availability expiry are implemented.
-- Added tests for idempotency, conflicting IDs, worker contention, lease recovery, availability/expiry, retry/failure, invalid class/duration and lease ownership.
-
-**Remaining:** S3 RestoreObject adapter, retrieval-tier/cost disclosure, scheduler, customer restore API/status endpoint, temporary copy cleanup and restored-object integrity verification. The ledger does not initiate retrieval or incur cost.
-
-
-### Tenant-authorized restore request domain service
-
-- Added `src/storage-restore-service.ts` to authorize restore requests using verified tenant context and `mis.records.read` scope.
-- Validates tenant-scoped archive manifest, record version, archived state and supported asynchronous Glacier class.
-- Derives deterministic restore IDs from tenant + request ID and checks existing operations before manifest state, preserving idempotency after the manifest changes to RESTORING.
-- Returns a customer-safe status view; opaque archive references and AWS details never leave the service boundary.
-- Glacier Instant Retrieval is kept out of the asynchronous restore path.
-- Added tests for tenant isolation, idempotent retries, direct retrieval behavior, invalid requests and status access control.
-
-**Remaining:** archive manifest adapter, public restore request/status routes, S3 RestoreObject worker, retrieval cost disclosure and integrity revalidation.
-
-
-### Archive manifest adapter and restore service factory
-
-- Added `src/storage-archive-manifest.ts` with strongly consistent, tenant-scoped archive manifest reads and strict ownership/version/storage-class/state validation.
-- Added `createStorageRestoreService()` to compose the archive manifest adapter and durable restore ledger using the existing MIS table.
-- Added tests for valid manifests, tenant mismatch, missing/malformed metadata and supported archive states.
-
-**Remaining:** manifest writes must be committed atomically with archive source transition; S3 RestoreObject adapter, public routes and cost disclosure remain outstanding.
-
-
-### Restore API and OpenAPI integration
-
-- Added `POST /v1/identities/{identityId}/records/{recordId}/restore` (202) and `GET /v1/restores/{restoreId}` (200).
-- Restore request uses stable `X-Request-ID` as the idempotency key and validates restore duration.
-- Both routes require `mis.records.read`, are monthly-metered and emit audit events.
-- Autostart API composes the restore service and archive manifest repository from the existing MIS table.
-- Updated OpenAPI with request/response schemas and restore state values.
-
-**Boundary:** requests return not-found until an archive transition writes a verified manifest. No S3 RestoreObject call, scheduler or paid retrieval is implemented yet.
-
-
-### S3 Glacier archive object adapter
-
-- Added `src/s3-glacier-archive-store.ts` and `@aws-sdk/client-s3` dependency.
-- Supports S3 Glacier Instant Retrieval, Flexible Retrieval and Deep Archive storage classes.
-- Uses hashed tenant/identity/record/transition object paths, SSE-KMS, tenant-aware KMS encryption context, SHA-256 payload/upload checksums and conditional create-only writes.
-- Verifies Glacier objects with HeadObject metadata/checksum rather than issuing premature GET requests; restored object reads validate tenant and record digest.
-- Adds RestoreObject request/status helpers and `createS3GlacierArchiveObjectStore()` factory using `MIS_ARCHIVE_BUCKET` and `MIS_ARCHIVE_KMS_KEY_ID`.
-- Updated `.env.example` and lifecycle architecture documentation. The adapter provisions nothing.
-
-**Remaining:** concrete DynamoDB source/lease adapter, atomic archive-manifest write, restore worker integration, retrieval-cost disclosure, warm Standard-IA adapter and reviewed IaC. No bucket, KMS key, IAM policy or paid retrieval created.
-
-
-**Verification and integrity refinement:** S3 adapter now conforms to the transition repository port and validates expected record version, tenant/identity/record ownership, restored-object checksum/digest and SSE-KMS key. Glacier Deep Archive Expedited retrieval is rejected. CI run #202 passed on `19d4a67cce2d10ad1d2462a8da2d06699ac352d3` (type-check, production build and full tests).
-
-
-**Final S3 adapter verification:** CI run #208 passed on `77951f803bdaa1b53942e751b9552aef27266532` (type-check, production build and full test suite), including strict hashed archive-reference validation and Deep Archive retrieval-tier safeguards.
-
-
-### DynamoDB archival source adapter — 2026-12-13
-
-- Added `src/dynamodb-storage-transition.ts` and `createStorageTransitionRepository()` to connect the durable transition coordinator to tenant-scoped DynamoDB source records and the S3 Glacier object adapter.
-- Record-scoped leases are durable, conditional and expiry-aware. The lease token binds the source identity, expected record version, transition ID and destination; commit re-reads the stored lease before proceeding.
-- Source transition marker and tenant-scoped archive manifest are written in one DynamoDB transaction after destination verification. The transaction checks lease ownership/expiry, tenant `SUSPENDED` state and source record version.
-- Added tests for lease binding, atomic manifest/source transaction composition and the cleanup guard. CI runs #214, #215 and #216 passed on their respective commits (type-check, production build and full tests); #216 includes the new adapter tests.
-- **Not yet a completed archive move:** the record API still requires inline payload data. The adapter marks the record/manifest `ARCHIVE_PENDING_CLEANUP` and deliberately refuses payload deletion. The existing payload remains available, and the restore API does not accept this pending manifest state.
-- Next: introduce an explicit archived-record response model and archived-read behavior, prevent writes/deletes during transition, connect the restore worker and integrity-checked rehydration, then enable conditional source payload cleanup and finalize the manifest to `ARCHIVED`. No AWS resources, archive writes, retrievals, merges or deployments were performed.
-
-
-### Customer record safety during archival transition — 2026-12-13
-
-- DynamoDB record updates and deletes now require the record to remain HOT (or have no legacy storageState); an archival transition marker blocks mutation even when the caller supplies the current record version.
-- Conditional-write conflicts are re-read consistently and surfaced as a dedicated `record_transition_in_progress` HTTP 409 response instead of a generic server error or misleading version conflict.
-- Internal archive metadata (storage state, archive reference, digest, transition ID, storage class and marker timestamp) is stripped from ordinary customer record responses.
-- Added API coverage for the stable transition-conflict response.
-- Payload cleanup remains disabled. The existing inline payload stays readable while the manifest is pending; this change prevents concurrent customer mutation from invalidating the archive snapshot.
-
-**Next:** complete the archive-aware read model and restore rehydration path, then enable source payload cleanup only after a verified destination can be served through the public API. No AWS resources or archive retrievals were created.
-
-
-### Archive-aware customer record projection — 2026-12-13
-
-- Customer record GET and list responses now expose only a safe `storageStatus` value (`HOT` or `ARCHIVE_PENDING`). Internal archive object references, digests, transition IDs, storage classes and lifecycle timestamps are stripped from both projections.
-- The inline source payload remains readable while the record is pending cleanup; writes/deletes remain blocked by the conditional DynamoDB mutation guards.
-- Added dedicated DynamoDB repository tests for GET and list projection behavior and documented the field in OpenAPI.
-- This is an interim compatibility layer, not yet a completed archived-read/restore implementation. The source cleanup guard remains active until restore rehydration and final manifest state transitions are implemented and verified.
-
-
-### Standalone Glacier restore execution — 2026-12-13
-
-- Restore requests now retain the archive transition ID and expected canonical payload digest from the manifest; malformed or incomplete archive manifests fail closed.
-- Added a leased standalone StorageRestoreWorker and explicit factory. It is not started by the customer API process.
-- The worker requests retrieval idempotently, schedules non-failure polling while Glacier is restoring, downloads only after S3 reports availability, and validates tenant, identity, record, version and canonical digest before changing state.
-- Restore completion atomically confirms that the original hot source record/version is still present and marks the temporary archive copy available; the durable restore ledger is then marked AVAILABLE.
-- Added worker tests for pending retrieval, lease contention, successful integrity-checked completion and tampered archive rejection.
-- Source payload cleanup remains blocked. This worker does not rewrite or delete the hot record; the source is retained as the safe customer-read path until archive-aware GET/list routing and rehydration are separately implemented.
-- No live S3 retrievals, AWS resource changes, deployments or merges were performed.
+| Batch | Work | Status |
+|---|---|---|
+| 8.1 | Internal pilot using synthetic/non-production data | NOT STARTED |
+| 8.2 | Production-readiness review, named on-call owner and rollback plan | NOT STARTED |
+| 8.3 | Approve launch region, tenant limits, service plan and operational budgets | NOT STARTED |
+| 8.4 | Limited customer cohort with security, isolation, latency, availability and cost monitoring | NOT STARTED |
+| 8.5 | Expand only after pilot exit criteria and explicit launch approval | NOT STARTED |
+
+**Exit gate:** explicit launch approval, no unresolved critical/high security findings, passing recovery exercises and operational metrics within approved limits.
+
+## 4. Immediate execution queue — no parallel wandering
+
+Only work on the next incomplete batch in this order:
+
+1. **Repository consolidation:** finish this roadmap/doc alignment; keep PR #5 → PR #6 dependency and PR #4 out of the merge path.
+2. **Stage 1 close-out:** cross-tenant HTTP negative matrix, OpenAPI/server conformance and isolated DynamoDB integration test plan.
+3. **Stage 2:** define trusted MCS workload/operator authentication, then wire tenant provisioning and application onboarding. Do not invent an internal auth contract.
+4. **Stage 3:** implement recoverable request/idempotency semantics, then connect the usage outbox sink/scheduler and reconciliation.
+5. **Stage 4:** implement warm Standard-IA adapter; then archived GET/list and restore rehydration; then expiry cleanup and cost disclosure. Keep source payload cleanup disabled until all safeguards pass.
+6. **Stage 5:** retention, export and deletion across all storage tiers.
+7. **Stage 6:** reviewed IaC, security hardening, AWS integration, recovery and operational qualification.
+8. **Stage 7–8:** SDK/customer readiness, pilot and launch.
+
+Do not start later-stage commercial or launch tasks while an earlier stage has unresolved safety dependencies.
+
+## 5. Current implementation inventory
+
+Implemented code families on PR #6:
+- Customer API/auth/domain: `api-server.ts`, `auth.ts`, `identity-record-service.ts`, `validation.ts`, `types.ts`.
+- DynamoDB hot store and tenant control plane: `dynamodb-identity-record-repository.ts`, `tenant-control-plane.ts`.
+- Usage/quota/reconciliation: `usage-metering.ts`, `usage-outbox.ts`, `storage-reconciliation.ts`.
+- Lifecycle policy/activity/inventory: `storage-lifecycle.ts`, `record-activity.ts`, `storage-lifecycle-inventory.ts`, `storage-activity-backfill.ts`, `lifecycle-policy-resolver.ts`, `lifecycle-policy-control-plane.ts`.
+- Durable transition/archive: `lifecycle-operation-ledger.ts`, `storage-transition.ts`, `dynamodb-storage-transition.ts`, `s3-glacier-archive-store.ts`, `storage-archive-manifest.ts`.
+- Restore: `storage-restore-ledger.ts`, `storage-restore-service.ts`, `storage-restore-worker.ts`.
+- API contract, Dockerfile, environment example, CI workflow and docs are present.
+
+The above is repository implementation, not a claim of live infrastructure. No production AWS setup, warm table, archive bucket, KMS key, IAM role, scheduler, sink, paid retrieval or deployment has been verified or created by this work.
+
+## 6. Completion and change-control rules
+
+A batch is DONE only when:
+1. The code is in the canonical MIS workspace.
+2. Tests cover normal, failure, concurrency and relevant security boundaries.
+3. CI passes on the exact current PR head.
+4. Docs and OpenAPI describe actual behavior.
+5. Dependencies, operator actions and AWS permissions are documented.
+6. The batch exit evidence is recorded here.
+
+A CI pass is not AWS integration proof. A domain module is not an operational workflow. An adapter is not provisioned infrastructure. A restore operation marked AVAILABLE is not customer-safe until GET/list can serve the restored data. A PR being open is not a merge. Merging, provisioning, paid retrieval and production deployment are separate approvals.
+
+When continuing work, first check the current PR head, latest CI, existing code/tests and this roadmap. Do not recreate an existing completed batch. If a dependency is blocked, state the exact blocker and continue only with the next independent batch that does not bypass it.
