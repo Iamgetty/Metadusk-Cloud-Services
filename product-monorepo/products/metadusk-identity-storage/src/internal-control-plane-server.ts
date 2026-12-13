@@ -158,6 +158,8 @@ export function createMisInternalControlPlaneServer(options: {
         const identityId = decodeURIComponent(lifecyclePolicyMatch[2] ?? "");
         const recordId = decodeURIComponent(lifecyclePolicyMatch[3] ?? "");
         if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
+        const tenant = await options.tenants.get(context, tenantId);
+        if (tenant.status !== "ACTIVE" && tenant.status !== "SUSPENDED") throw new TenantConflictError();
         const policyContext = { tenantId, subjectId: context.actorId, scopes: context.scopes };
         if (lifecyclePolicyMatch[4] === "/approve") {
           const body = exactObject(await readBody(request), ["expectedVersion"]);
