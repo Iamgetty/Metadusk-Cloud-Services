@@ -162,7 +162,7 @@ paths:
       - $ref: '#/components/parameters/TenantId'
     get:
       operationId: getTenantUsageReport
-      description: Read-only aggregate tenant usage and quota projection for MCS operators. Requires mcs.mis.usage.read. Reports admitted requests, stored bytes and remaining quota; no identity records or personal data are returned.
+      description: Read-only aggregate tenant usage and quota projection for MCS operators. Requires mcs.mis.usage.read. Uses strongly consistent per-item reads, not an atomic cross-item snapshot. Reports admitted requests, stored bytes and remaining quota; no identity records or personal data are returned.
       parameters:
         - in: query
           name: month
