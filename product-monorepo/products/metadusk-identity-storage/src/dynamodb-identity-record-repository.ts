@@ -96,7 +96,6 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
     const result = await mover.rehydrateToHot({
       ...input,
       expectedVersion: current.version,
-      transitionId: "rehydrate_" + randomUUID().replace(/-/g, ""),
     });
     if (result === "CONFLICT") throw new RecordTransitionInProgressError();
     const latest = await this.get(input);
