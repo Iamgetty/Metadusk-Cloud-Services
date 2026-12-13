@@ -8,9 +8,10 @@ import {
   type ArchivedRecordManifest,
 } from "../src/storage-restore-service.js";
 import type { AuthenticatedTenantContext } from "../src/types.js";
-import type {
-  RestoreOperation,
-  RestoreOperationInput,
+import {
+  RestoreOperationConflictError,
+  type RestoreOperation,
+  type RestoreOperationInput,
 } from "../src/storage-restore-ledger.js";
 
 const tenantId = "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -168,5 +169,25 @@ test("restore status is tenant-scoped and requires read scope", async () => {
   await assert.rejects(
     h.service.getRestoreStatus({ ...context, tenantId: "tnt_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }, created.restoreId),
     RestoreNotFoundError,
+  );
+});
+
+
+test("rejects reuse of a tenant request ID for a different record or restore duration", async () => {
+  const h = harness();
+  const original = {
+    identityId: manifest.identityId,
+    recordId: manifest.recordId,
+    requestId: "request_00000009",
+    restoreDays: 3,
+  };
+  await h.service.requestRestore(context, original);
+  await assert.rejects(
+    h.service.requestRestore(context, { ...original, recordId: "record_0002" }),
+    RestoreOperationConflictError,
+  );
+  await assert.rejects(
+    h.service.requestRestore(context, { ...original, restoreDays: 5 }),
+    RestoreOperationConflictError,
   );
 });
