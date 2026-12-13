@@ -109,3 +109,122 @@ test("HTTP API authenticates and creates tenant-scoped records", async (t) => {
   assert.equal(deleted.status, 204);
   assert.deepEqual(metered, ["record.create", "record.list", "record.read", "record.update", "record.delete"]);
 });
+
+
+test("HTTP API accepts tenant-authorized Glacier restore requests and status reads", async (t) => {
+  const metered: string[] = [];
+  const restoreCalls: Array<{ method: string; requestId?: string; restoreId?: string }> = [];
+  const restoreView = {
+    restoreId: "restore_0123456789abcdef0123456789abcdef",
+    identityId: "identity_0001",
+    recordId: "record_0001",
+    recordVersion: 4,
+    storageClass: "S3_GLACIER_FLEXIBLE_RETRIEVAL" as const,
+    status: "REQUESTED" as const,
+    requestedAt: "2026-12-13T00:00:00.000Z",
+    updatedAt: "2026-12-13T00:00:00.000Z",
+  };
+  const server = createMisApiServer({
+    service: new IdentityRecordService(new TestRepository()),
+    verifyToken: async (token) => {
+      if (token !== "valid") throw new Error("bad token");
+      return {
+        sub: "client_app_01",
+        tenant_id: "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        scope: "mis.records.read mis.records.write",
+      };
+    },
+    usage: {
+      async admitRequest(event) {
+        metered.push(event.operation);
+        return "admitted" as const;
+      },
+    },
+    restoreService: {
+      async requestRestore(_context, input) {
+        restoreCalls.push({ method: "request", requestId: input.requestId });
+        return restoreView;
+      },
+      async getRestoreStatus(_context, restoreId) {
+        restoreCalls.push({ method: "status", restoreId });
+        return restoreView;
+      },
+    },
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address() as AddressInfo;
+  const base = `http://127.0.0.1:${address.port}`;
+
+  const requested = await fetch(`${base}/v1/identities/identity_0001/records/record_0001/restore`, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer valid",
+      "content-type": "application/json",
+      "x-request-id": "req_restore_00001",
+    },
+    body: JSON.stringify({ restoreDays: 3 }),
+  });
+  assert.equal(requested.status, 202);
+  assert.equal(requested.headers.get("location"), "/v1/restores/" + restoreView.restoreId);
+  const requestBody = await requested.json() as { restore: Record<string, unknown> };
+  assert.equal(requestBody.restore.restoreId, restoreView.restoreId);
+  assert.equal("archiveRef" in requestBody.restore, false);
+
+  const status = await fetch(`${base}/v1/restores/${restoreView.restoreId}`, {
+    headers: {
+      authorization: "Bearer valid",
+      "x-request-id": "req_restore_status_01",
+    },
+  });
+  assert.equal(status.status, 200);
+  assert.equal((await status.json() as { restore: { status: string } }).restore.status, "REQUESTED");
+  assert.deepEqual(metered, ["record.restore.request", "record.restore.status"]);
+  assert.deepEqual(restoreCalls, [
+    { method: "request", requestId: "req_restore_00001" },
+    { method: "status", restoreId: restoreView.restoreId },
+  ]);
+});
+
+test("restore API requires read scope and validates restore duration", async (t) => {
+  const server = createMisApiServer({
+    service: new IdentityRecordService(new TestRepository()),
+    verifyToken: async () => ({
+      sub: "client_app_01",
+      tenant_id: "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      scope: "mis.records.write",
+    }),
+    restoreService: {
+      async requestRestore() { throw new Error("must not be called"); },
+      async getRestoreStatus() { throw new Error("must not be called"); },
+    },
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address() as AddressInfo;
+  const base = `http://127.0.0.1:${address.port}`;
+
+  const forbidden = await fetch(`${base}/v1/identities/identity_0001/records/record_0001/restore`, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer valid",
+      "content-type": "application/json",
+      "x-request-id": "req_restore_forbid1",
+    },
+    body: JSON.stringify({ restoreDays: 3 }),
+  });
+  assert.equal(forbidden.status, 403);
+
+  const invalid = await fetch(`${base}/v1/identities/identity_0001/records/record_0001/restore`, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer valid",
+      "content-type": "application/json",
+      "x-request-id": "req_restore_invalid1",
+    },
+    body: JSON.stringify({ restoreDays: 31 }),
+  });
+  assert.equal(invalid.status, 400);
+});
