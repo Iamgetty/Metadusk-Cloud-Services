@@ -7,7 +7,7 @@ import { RecordTransitionInProgressError, StorageQuotaExceededError } from "./dy
 import { ArchiveRestoreRequiredError, ArchivedRecordConflictError } from "./dynamodb-archived-record.js";
 import { InvalidRecordError } from "./validation.js";
 import type { CreateIdentityRecordInput } from "./types.js";
-import { createIdentityRecordRepository, createRecordActivityTracker, createStorageRestoreService, createUsageRepository } from "./create-repository.js";
+import { createIdentityRecordRepository, createRecordActivityTracker, createStorageRestoreService, createUsageRepository, createTenantRateLimiter } from "./create-repository.js";
 import { DuplicateUsageEventError, IdempotencyConflictError, MonthlyRequestQuotaExceededError, TenantNotActiveForUsageError, UsageMeteringService, type MeteredOperation } from "./usage-metering.js";
 import { RestoreNotFoundError, RestoreNotRequiredError, type StorageRestoreService } from "./storage-restore-service.js";
 import { RestoreOperationConflictError } from "./storage-restore-ledger.js";
