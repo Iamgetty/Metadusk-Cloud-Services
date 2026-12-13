@@ -30,6 +30,7 @@ test("OpenAPI operations are unique, documented and implemented by the HTTP serv
     assert.match(block, new RegExp(`^    ${operation.method}:\\n`, "m"), `OpenAPI method missing: ${operation.method.toUpperCase()} ${operation.path}`);
     assert.match(block, new RegExp(`operationId: ${operation.id}\\b`));
     if (operation.id !== "healthCheck") {
+      assert.match(block, /'400':/, `Operation must document invalid request identifiers: ${operation.id}`);
       assert.match(block, /'401':/, `Authenticated operation must document 401: ${operation.id}`);
       assert.match(block, /'429':/, `Operation must document rate/quota limiting: ${operation.id}`);
     }
