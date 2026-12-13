@@ -25,7 +25,7 @@ export interface IdentityRecord {
   readonly createdAt: string;
   readonly updatedAt: string;
   /** Customer-safe lifecycle state; internal archive references remain private. */
-  readonly storageStatus?: "HOT" | "ARCHIVE_PENDING";
+  readonly storageStatus?: "HOT" | "WARM" | "ARCHIVE_PENDING";
 }
 
 export interface IdentityRecordPage {
