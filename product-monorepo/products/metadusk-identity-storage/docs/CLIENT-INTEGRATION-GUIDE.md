@@ -34,6 +34,10 @@ The list response contains `items` and `nextCursor`; pass a non-null `nextCursor
 
 The API contract must not expose DynamoDB keys, AWS account details or internal infrastructure identifiers.
 
+### Request IDs and monthly request allowance
+
+Send a stable `X-Request-ID` (12–80 URL-safe characters) for every record operation and reuse it only when retrying that same logical request. MIS atomically admits the request, increments the UTC calendar-month counter and stores a durable usage event before invoking the record operation. A repeated ID for the same operation is not charged twice and returns `409 request_already_admitted`; the API does not yet replay the original response. Reusing an ID for another operation returns an idempotency conflict. Requests admitted before a later record-operation failure still count toward the monthly allowance. A configured monthly limit returns `429 monthly_request_quota_exceeded`. If the usage ledger is unavailable, MIS fails closed and does not execute the record operation.
+
 ## What clients may store
 
 Only approved identity-related records and metadata. MIS is not a credential vault or verification decision engine. Passwords and hashes, MFA/recovery secrets, private signing keys, access/session tokens and equivalent authentication secrets are prohibited. Raw identity documents require a separately approved object-storage, malware-scanning, encryption and retention design.
