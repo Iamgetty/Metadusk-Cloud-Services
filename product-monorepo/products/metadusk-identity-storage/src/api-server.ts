@@ -1,0 +1,170 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { authenticateBearer, AuthenticationError, createJwtVerifier, type TokenVerifier } from "./auth.js";
+import { IdentityRecordService, RecordNotFoundError, VersionConflictError } from "./identity-record-service.js";
+import { InvalidRecordError } from "./validation.js";
+import type { CreateIdentityRecordInput } from "./types.js";
+import { createIdentityRecordRepository } from "./create-repository.js";
+
+const MAX_BODY_BYTES = 64 * 1024;
+const WINDOW_MS = 60_000;
+const MAX_REQUESTS_PER_WINDOW = 120;
+
+type AuditEvent = {
+  event: "record.created" | "record.read" | "record.updated" | "record.deleted" | "request.denied";
+  tenantId?: string;
+  subjectId?: string;
+  identityId?: string;
+  recordId?: string;
+  requestId: string;
+  timestamp: string;
+};
+
+type AuditWriter = (event: AuditEvent) => Promise<void>;
+
+function writeJson(response: ServerResponse, status: number, body: unknown): void {
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  response.end(JSON.stringify(body));
+}
+
+function requestId(request: IncomingMessage): string {
+  const supplied = request.headers["x-request-id"];
+  return typeof supplied === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(supplied)
+    ? supplied
+    : crypto.randomUUID();
+}
+
+async function readJson(request: IncomingMessage): Promise<unknown> {
+  const contentType = request.headers["content-type"]?.split(";")[0].trim().toLowerCase();
+  if (contentType !== "application/json") throw new InvalidRecordError("Content-Type must be application/json.");
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > MAX_BODY_BYTES) throw Object.assign(new Error("Request body too large."), { statusCode: 413 });
+    chunks.push(buffer);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new InvalidRecordError("Request body must contain valid JSON.");
+  }
+}
+
+function expectedVersion(request: IncomingMessage): number {
+  const value = request.headers["if-match"];
+  if (typeof value !== "string") throw Object.assign(new Error("If-Match header is required."), { statusCode: 428 });
+  const parsed = Number(value.replace(/^W\//, "").replace(/^"|"$/g, ""));
+  if (!Number.isSafeInteger(parsed) || parsed < 1) throw new InvalidRecordError("If-Match must contain a positive record version.");
+  return parsed;
+}
+
+function statusFor(error: unknown): number {
+  if (error instanceof AuthenticationError) return 401;
+  if (error instanceof RecordNotFoundError) return 404;
+  if (error instanceof VersionConflictError) return 409;
+  if (error instanceof InvalidRecordError) return 400;
+  if (error && typeof error === "object" && "statusCode" in error && typeof error.statusCode === "number") return error.statusCode;
+  if (error instanceof Error && /scope is required|not authorized/i.test(error.message)) return 403;
+  return 500;
+}
+
+export function createMisApiServer(options: {
+  service: IdentityRecordService;
+  verifyToken: TokenVerifier;
+  audit?: AuditWriter;
+}): Server {
+  const windows = new Map<string, { start: number; count: number }>();
+  const audit = options.audit ?? (async () => undefined);
+
+  return createServer(async (request, response) => {
+    const id = requestId(request);
+    const started = Date.now();
+    let context;
+    try {
+      if (request.method === "GET" && request.url === "/healthz") {
+        writeJson(response, 200, { status: "ok", service: "mis-api" });
+        return;
+      }
+
+      const ip = request.socket.remoteAddress ?? "unknown";
+      const window = windows.get(ip);
+      if (!window || started - window.start >= WINDOW_MS) {
+        windows.set(ip, { start: started, count: 1 });
+      } else {
+        window.count += 1;
+        if (window.count > MAX_REQUESTS_PER_WINDOW) {
+          writeJson(response, 429, { error: "rate_limited", requestId: id });
+          return;
+        }
+      }
+
+      context = await authenticateBearer(request.headers.authorization, options.verifyToken);
+      const match = request.url?.match(/^\/v1\/identities\/([^/]+)\/records(?:\/([^/]+))?$/);
+      if (!match) {
+        writeJson(response, 404, { error: "not_found", requestId: id });
+        return;
+      }
+      const identityId = decodeURIComponent(match[1]);
+      const recordId = match[2] ? decodeURIComponent(match[2]) : undefined;
+
+      if (request.method === "POST" && !recordId) {
+        const input = await readJson(request) as CreateIdentityRecordInput;
+        const record = await options.service.create(context, identityId, input);
+        await audit({ event: "record.created", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId: record.recordId, requestId: id, timestamp: new Date().toISOString() });
+        response.setHeader("location", `/v1/identities/${encodeURIComponent(identityId)}/records/${encodeURIComponent(record.recordId)}`);
+        writeJson(response, 201, record);
+        return;
+      }
+      if (request.method === "GET" && recordId) {
+        const record = await options.service.get(context, identityId, recordId);
+        await audit({ event: "record.read", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId, requestId: id, timestamp: new Date().toISOString() });
+        writeJson(response, 200, record);
+        return;
+      }
+      if (request.method === "PUT" && recordId) {
+        const input = await readJson(request) as CreateIdentityRecordInput;
+        const record = await options.service.update(context, identityId, recordId, input, expectedVersion(request));
+        await audit({ event: "record.updated", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId, requestId: id, timestamp: new Date().toISOString() });
+        response.setHeader("etag", `"${record.version}"`);
+        writeJson(response, 200, record);
+        return;
+      }
+      if (request.method === "DELETE" && recordId) {
+        await options.service.delete(context, identityId, recordId, expectedVersion(request));
+        await audit({ event: "record.deleted", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId, requestId: id, timestamp: new Date().toISOString() });
+        response.writeHead(204, { "cache-control": "no-store" });
+        response.end();
+        return;
+      }
+      writeJson(response, 405, { error: "method_not_allowed", requestId: id });
+    } catch (error) {
+      const status = statusFor(error);
+      if (status >= 500) {
+        process.stderr.write(JSON.stringify({ level: "error", requestId: id, error: error instanceof Error ? error.message : "unknown" }) + "\n");
+      }
+      if (status === 401 || status === 403) {
+        await audit({ event: "request.denied", tenantId: context?.tenantId, subjectId: context?.subjectId, requestId: id, timestamp: new Date().toISOString() }).catch(() => undefined);
+      }
+      writeJson(response, status, {
+        error: status === 500 ? "internal_error" : status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status === 409 ? "version_conflict" : status === 413 ? "payload_too_large" : status === 429 ? "rate_limited" : status === 428 ? "precondition_required" : "invalid_request",
+        requestId: id,
+      });
+    }
+  });
+}
+
+if (process.env.MIS_API_AUTOSTART === "true") {
+  const port = Number(process.env.PORT ?? 8080);
+  const service = new IdentityRecordService(createIdentityRecordRepository());
+  const server = createMisApiServer({ service, verifyToken: createJwtVerifier() });
+  server.listen(port, "0.0.0.0", () => {
+    const address = server.address() as AddressInfo;
+    process.stdout.write(`MIS API listening on ${address.address}:${address.port}\n`);
+  });
+}
