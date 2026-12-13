@@ -37,7 +37,7 @@ This is implementation code, not proof of a production service. The tenant opera
 
 ## AWS boundary
 
-The operator previously reported a DynamoDB table named `mis-identity-records` in `eu-north-1`. This has not been independently inspected here. No archive bucket, KMS key, warm table, IAM role/policy, scheduler or production deployment has been created or verified by this implementation workflow. Reconcile all resources into reviewed IaC before production.
+The operator previously reported a DynamoDB table named `mis-identity-records` in `eu-north-1`. This has not been independently inspected here. No archive bucket, KMS key, warm table, IAM role/policy, scheduler or production deployment has been created or verified by this implementation workflow. A DynamoDB Local integration test is now part of CI; real AWS integration and reviewed IaC remain outstanding.
 
 ## Local development
 
@@ -46,4 +46,4 @@ The operator previously reported a DynamoDB table named `mis-identity-records` i
 - `npm run build`
 - `npm test`
 
-See [API Operations](docs/API-OPERATIONS.md) for runtime configuration. CI run #239 passed on the current PR #6 head; this does not constitute AWS integration or production-readiness evidence.
+See [API Operations](docs/API-OPERATIONS.md) for runtime configuration. CI status is tracked on the current PR #6 head; passing repository tests, including DynamoDB Local, does not constitute real AWS integration or production-readiness evidence.
