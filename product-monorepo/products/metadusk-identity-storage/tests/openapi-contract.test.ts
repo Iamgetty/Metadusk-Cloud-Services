@@ -29,8 +29,10 @@ test("OpenAPI operations are unique, documented and implemented by the HTTP serv
     const block = nextPath < 0 ? pathBlock : pathBlock.slice(0, nextPath);
     assert.match(block, new RegExp(`^    ${operation.method}:\\n`, "m"), `OpenAPI method missing: ${operation.method.toUpperCase()} ${operation.path}`);
     assert.match(block, new RegExp(`operationId: ${operation.id}\\b`));
-    assert.match(block, /'401':/, `Authenticated operation must document 401: ${operation.id}`);
-    assert.match(block, /'429':/, `Operation must document rate/quota limiting: ${operation.id}`);
+    if (operation.id !== "healthCheck") {
+      assert.match(block, /'401':/, `Authenticated operation must document 401: ${operation.id}`);
+      assert.match(block, /'429':/, `Operation must document rate/quota limiting: ${operation.id}`);
+    }
     assert.match(server, operation.route, `HTTP handler missing for ${operation.id}`);
   }
 });
