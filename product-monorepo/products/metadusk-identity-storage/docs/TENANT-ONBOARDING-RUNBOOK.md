@@ -46,7 +46,7 @@ Do not send credentials through MIS, store them in tenant metadata or add them t
 
 Provide the customer with:
 - Approved API base URL/environment.
-- DII-issued client credential onboarding instructions.
+- Approved MAS/customer-IdP client credential onboarding instructions.
 - Allowed scopes and token acquisition instructions.
 - OpenAPI contract and integration guide.
 - Record schema/data restrictions, pagination and version/If-Match behavior.
