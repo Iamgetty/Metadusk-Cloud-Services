@@ -279,6 +279,7 @@ export async function executeDurableStorageTransition(
     const targetIndex = order.indexOf(target);
     while (order.indexOf(stage) < targetIndex) {
       const nextStage = order[order.indexOf(stage) + 1];
+      if (!nextStage) throw new Error("Lifecycle operation is already at its terminal stage.");
       const result = await ledger.advance({
         tenantId: input.tenantId,
         transitionId: input.transitionId,
