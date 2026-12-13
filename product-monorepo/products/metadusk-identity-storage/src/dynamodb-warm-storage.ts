@@ -43,12 +43,10 @@ export class DynamoDbWarmStorageMover {
     readonly identityId: string;
     readonly recordId: string;
     readonly expectedVersion: number;
-    readonly transitionId: string;
   }): Promise<"REHYDRATED" | "ALREADY_HOT" | "CONFLICT"> {
     if (!/^tnt_[A-Za-z0-9_-]{16,80}$/.test(input.tenantId) ||
         !/^[A-Za-z0-9_-]{8,128}$/.test(input.identityId) ||
         !/^[A-Za-z0-9_-]{8,128}$/.test(input.recordId) ||
-        !/^[A-Za-z0-9_-]{12,128}$/.test(input.transitionId) ||
         !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) {
       throw new Error("Warm rehydration identity and expected version are invalid.");
     }
@@ -68,7 +66,8 @@ export class DynamoDbWarmStorageMover {
     if (pointer.storageState !== "WARM") {
       return pointer.storageState === undefined || pointer.storageState === "HOT" ? "ALREADY_HOT" : "CONFLICT";
     }
-    if (pointer.warmTransitionId !== input.transitionId || typeof pointer.warmDigest !== "string" ||
+    const transitionId = pointer.warmTransitionId;
+    if (typeof transitionId !== "string" || !/^[A-Za-z0-9_-]{12,128}$/.test(transitionId) || typeof pointer.warmDigest !== "string" ||
         !tenantResult.Item || tenantResult.Item.status !== "ACTIVE" ||
         !Number.isSafeInteger(tenantResult.Item.version)) return "CONFLICT";
 
@@ -79,7 +78,7 @@ export class DynamoDbWarmStorageMover {
     if (!warm || warm.entityType !== "IDENTITY_RECORD" ||
         warm.tenantId !== input.tenantId || warm.identityId !== input.identityId ||
         warm.recordId !== input.recordId || warm.version !== input.expectedVersion ||
-        warm.storageState !== "WARM" || warm.warmTransitionId !== input.transitionId ||
+        warm.storageState !== "WARM" || warm.warmTransitionId !== transitionId ||
         warm.warmDigest !== pointer.warmDigest ||
         lifecycleRecordDigest(warm as unknown as LifecycleRecord) !== pointer.warmDigest) return "CONFLICT";
 
@@ -95,7 +94,7 @@ export class DynamoDbWarmStorageMover {
               ExpressionAttributeNames: { "#data": "data", "#version": "version" },
               ExpressionAttributeValues: {
                 ":data": warm.data, ":hot": "HOT", ":warm": "WARM",
-                ":transitionId": input.transitionId, ":rehydratedAt": this.now().toISOString(),
+                ":transitionId": transitionId, ":rehydratedAt": this.now().toISOString(),
                 ":expectedVersion": input.expectedVersion, ":digest": pointer.warmDigest,
               },
             },
@@ -108,7 +107,7 @@ export class DynamoDbWarmStorageMover {
               ExpressionAttributeNames: { "#version": "version" },
               ExpressionAttributeValues: {
                 ":expectedVersion": input.expectedVersion, ":warm": "WARM",
-                ":transitionId": input.transitionId, ":digest": pointer.warmDigest,
+                ":transitionId": transitionId, ":digest": pointer.warmDigest,
               },
             },
           },
