@@ -17,6 +17,7 @@ import { StorageRestoreService } from "./storage-restore-service.js";
 import { StorageRestoreWorker } from "./storage-restore-worker.js";
 import { S3GlacierArchiveObjectStore } from "./s3-glacier-archive-store.js";
 import { DynamoDbStorageTransitionRepository } from "./dynamodb-storage-transition.js";
+import { DynamoDbWarmStorageMover } from "./dynamodb-warm-storage.js";
 import { DynamoDbStorageLifecycleInventory, type LifecyclePolicyMetadataResolver } from "./storage-lifecycle-inventory.js";
 import { DynamoDbTenantLifecycleStatusReader, StorageActivityBackfillService } from "./storage-activity-backfill.js";
 
@@ -40,7 +41,8 @@ function requiredTableName(): string {
  * provider chain (for example, an attached workload role).
  */
 export function createIdentityRecordRepository() {
-  return new DynamoDbIdentityRecordRepository(createDocumentClient(), requiredTableName());
+  const warmTableName = process.env.MIS_WARM_IDENTITY_RECORDS_TABLE;
+  return new DynamoDbIdentityRecordRepository(createDocumentClient(), requiredTableName(), warmTableName);
 }
 
 /**
@@ -167,4 +169,12 @@ export function createInternalControlPlaneServer() {
 /** Creates a one-batch usage outbox runner; MCS supplies an idempotent sink and verified tenant inventory. */
 export function createUsageOutboxRunner(sink: UsageEventSink) {
   return new UsageOutboxRunner(createUsageOutboxRepository(), sink);
+}
+
+
+/** Creates the hot-to-warm mover; warm table class and policies are managed by reviewed IaC. */
+export function createWarmStorageMover() {
+  const warmTableName = process.env.MIS_WARM_IDENTITY_RECORDS_TABLE;
+  if (!warmTableName) throw new Error("MIS_WARM_IDENTITY_RECORDS_TABLE is required for warm-tier movement.");
+  return new DynamoDbWarmStorageMover(createDocumentClient(), requiredTableName(), warmTableName);
 }
