@@ -26,10 +26,11 @@ Tenant identity must be derived from validated server-side authentication contex
 
 - `api/` — versioned OpenAPI contract.
 - `contracts/` — versioned schemas and provider contracts.
-- `src/` — domain service, validation and storage adapters.
+- `src/` — domain service, JWT authentication, HTTP API and storage adapters.
 - `infra/` — MIS-specific infrastructure-as-code.
 - `tests/` — unit, integration, tenancy, security and conformance tests.
-- `docs/` — product definition, data model, threat model, integration guide and runbooks.
+- `docs/` — product definition, data model, threat model, integration guide, API operations and runbooks.
+- `Dockerfile` — non-root Node.js container build for the MIS API.
 
 ## Initial AWS data store
 
@@ -41,7 +42,10 @@ The initial adapter uses the documented `PK`/`SK` single-table design, strongly 
 
 - `npm install`
 - `npm run typecheck`
+- `npm run build`
 - `npm test`
+
+See [API Operations](docs/API-OPERATIONS.md) for JWT issuer configuration, local startup, container usage and client request examples.
 
 ## Production gates
 
