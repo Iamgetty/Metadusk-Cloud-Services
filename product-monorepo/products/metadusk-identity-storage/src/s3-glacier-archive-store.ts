@@ -184,6 +184,7 @@ export class S3GlacierArchiveObjectStore implements Pick<StorageTransitionReposi
     readonly tenantId: string;
     readonly identityId: string;
     readonly recordId: string;
+    readonly recordVersion: number;
     readonly transitionId: string;
     readonly archiveRef: string;
   }): Promise<LifecycleRecord> {
@@ -195,16 +196,30 @@ export class S3GlacierArchiveObjectStore implements Pick<StorageTransitionReposi
       ChecksumMode: "ENABLED",
     }));
     if (!result.Body) throw new Error("Archive object body is unavailable.");
+    const metadata = result.Metadata ?? {};
+    if (result.ServerSideEncryption !== "aws:kms" ||
+        result.SSEKMSKeyId !== this.kmsKeyId ||
+        metadata["mis-entity-type"] !== "identity-record-archive" ||
+        metadata["tenant-hash"] !== sha256(input.tenantId) ||
+        metadata["identity-hash"] !== sha256(input.identityId) ||
+        metadata["record-hash"] !== sha256(input.recordId) ||
+        metadata["transition-hash"] !== sha256(input.transitionId) ||
+        metadata["record-version"] !== String(input.recordVersion)) {
+      throw new Error("Archive object encryption or ownership metadata does not match.");
+    }
     const body = await result.Body.transformToByteArray();
     const checksum = bodyChecksum(body);
-    if (result.ChecksumSHA256 !== checksum) throw new Error("Archive object body checksum mismatch.");
+    if (result.ChecksumSHA256 !== checksum || metadata["body-sha256"] !== checksum) {
+      throw new Error("Archive object body checksum mismatch.");
+    }
     const parsed = JSON.parse(Buffer.from(body).toString("utf8")) as { record?: LifecycleRecord };
     const record = parsed.record;
     if (!record ||
         record.tenantId !== input.tenantId ||
         record.identityId !== input.identityId ||
         record.recordId !== input.recordId ||
-        lifecycleRecordDigest(record) !== result.Metadata?.["payload-digest"]) {
+        record.version !== input.recordVersion ||
+        lifecycleRecordDigest(record) !== metadata["payload-digest"]) {
       throw new Error("Restored archive record failed tenant or payload integrity validation.");
     }
     return record;
@@ -219,6 +234,9 @@ export class S3GlacierArchiveObjectStore implements Pick<StorageTransitionReposi
     this.validateArchiveRef(input.archiveRef);
     if (!Number.isSafeInteger(input.restoreDays) || input.restoreDays < 1 || input.restoreDays > 30) {
       throw new Error("restoreDays must be an integer between 1 and 30.");
+    }
+    if (input.storageClass === "S3_GLACIER_DEEP_ARCHIVE" && input.tier === "Expedited") {
+      throw new Error("Expedited retrieval is not supported for Glacier Deep Archive.");
     }
     const current = await this.getRestoreStatus(input.archiveRef, input.storageClass);
     if (current === "AVAILABLE" || current === "RESTORING") return current;
