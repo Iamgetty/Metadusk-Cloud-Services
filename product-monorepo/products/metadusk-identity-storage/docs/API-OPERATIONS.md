@@ -26,6 +26,8 @@
 | `MIS_MCS_JWT_ISSUER` | Exact expected MCS token issuer |
 | `MIS_MCS_JWT_AUDIENCE` | Dedicated MCS control-plane audience |
 | `MIS_ARCHIVE_READS_ENABLED` | Set to `true` only in lifecycle transition workers after the customer API archive read path is deployed; otherwise source payload cleanup remains deferred |
+| `MIS_USAGE_SINK_URL` | Approved MCS usage-event HTTPS endpoint for the standalone outbox worker |
+| `MIS_USAGE_SINK_TOKEN` | Runtime-injected MCS usage sink bearer secret; never commit to source control |
 
 Do not place AWS access keys, signing private keys, client secrets or production tokens in environment files, container images or source control. Use workload roles and managed identity/secret providers.
 
@@ -86,14 +88,15 @@ It uses a separate MCS JWT verifier. Tenant management requires `mcs.mis.tenants
 The customer API process does not start lifecycle, usage-outbox or restore workers. Explicit factories exist for:
 - Lifecycle transition worker. It may remove a cold source payload only when `MIS_ARCHIVE_READS_ENABLED=true`, the archive read/rehydration adapter is configured, destination and manifest are verified, the lease is valid and the tenant remains suspended. Otherwise it returns SOURCE_RETAINED and the durable operation remains resumable at SOURCE_COMMITTED.
 - Glacier restore worker. It claims durable leases, requests/polls retrieval, verifies restored content and updates manifest/ledger. It is not auto-started.
-- Usage outbox runner. MCS must supply a verified tenant inventory and an idempotent sink; delivery is at-least-once.
+- Usage outbox runner. `createMcsUsageOutboxRunner()` builds the HTTPS sink adapter from runtime-injected configuration. MCS must still supply a verified tenant inventory and approved endpoint; delivery is at-least-once and deduplicated by `(tenantId,eventId)`.
+- Restore expiry worker. `createStorageRestoreExpiryWorker()` marks expired restore ledger entries using a bounded, MCS-verified inventory. S3's temporary restored copy expires under the requested restore window; MIS reads independently enforce the expiry timestamp.
 
 No scheduler, sink, queue, Lambda, production worker or AWS resource is created by the repository code.
 
 ## Operational notes and limitations
 
 - `/healthz` is an unauthenticated liveness endpoint and does not prove DynamoDB readiness.
-- The current process-local IP rate limiter is a single-instance guard, not a distributed production quota system.
+- A bounded pre-auth process-local IP guard is retained as a local abuse filter. After JWT validation, a DynamoDB-backed tenant-wide fixed-window limiter enforces 120 requests per 60 seconds across API instances. The tenant counter is a single reused item and does not require TTL. The distributed limiter is wired into the API runtime and fails closed if its table is unavailable.
 - Audit events are structured JSON on stdout; production log collection must forward and retain them with access controls and retention.
-- Restore expiry cleanup, retrieval cost estimation/disclosure, production worker scheduling, real AWS integration, security review and disaster-recovery qualification remain outstanding.
-- CI runs a DynamoDB Local integration suite for hot CRUD, metering, warm movement, read-through and rehydration. It is not proof of real AWS service configuration or production readiness.
+- Retrieval cost estimation/disclosure, production worker scheduling, real AWS integration, security review and disaster-recovery qualification remain outstanding. Restore expiry ledger cleanup is implemented but requires an MCS scheduler and trusted inventory.
+- CI runs a DynamoDB Local integration suite for hot CRUD, metering, distributed rate limiting, monthly usage reconciliation, warm movement, read-through and rehydration. It is not proof of real AWS service configuration or production readiness.
