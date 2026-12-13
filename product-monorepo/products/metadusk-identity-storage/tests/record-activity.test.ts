@@ -69,3 +69,12 @@ test("rejects malformed identifiers and timestamps", async () => {
   await assert.rejects(tracker.recordActivity({ ...activity, tenantId: "" }), /tenantId/);
   await assert.rejects(tracker.recordActivity({ ...activity, occurredAt: "not-a-date" }), /valid timestamp/);
 });
+
+
+test("millisecond precision prevents same-second activity from moving backwards", async () => {
+  const fake = fakeClient();
+  const tracker = new DynamoDbRecordActivityTracker(fake.client, "mis-table");
+  await tracker.recordActivity({ ...activity, occurredAt: "2026-12-13T00:00:00.900Z" });
+  await tracker.recordActivity({ ...activity, occurredAt: "2026-12-13T00:00:00.100Z" });
+  assert.equal(fake.stored()?.lastActivityAt, "2026-12-13T00:00:00.900Z");
+});
