@@ -13,6 +13,8 @@ const manifest = {
   ...input,
   recordVersion: 4,
   archiveRef: "opaque-internal-archive-reference",
+  transitionId: "transition_00000001",
+  digest: "a".repeat(64),
   storageClass: "S3_GLACIER_FLEXIBLE_RETRIEVAL",
   state: "ARCHIVED",
 };
@@ -38,6 +40,8 @@ test("reads an archive manifest with strongly consistent tenant-scoped key", asy
     ...input,
     recordVersion: 4,
     archiveRef: "opaque-internal-archive-reference",
+    transitionId: "transition_00000001",
+    digest: "a".repeat(64),
     storageClass: "S3_GLACIER_FLEXIBLE_RETRIEVAL",
     state: "ARCHIVED",
   });
@@ -58,7 +62,7 @@ test("returns null for missing, mismatched or malformed archive manifest", async
 });
 
 
-test("does not expose an archive manifest while source cleanup is pending", async () => {
+test("exposes a verified pending-cleanup manifest to the restore workflow", async () => {
   const h = repositoryFor({ ...manifest, state: "ARCHIVE_PENDING_CLEANUP" });
-  assert.equal(await h.repository.get(input), null);
+  assert.equal((await h.repository.get(input))?.state, "ARCHIVE_PENDING_CLEANUP");
 });
