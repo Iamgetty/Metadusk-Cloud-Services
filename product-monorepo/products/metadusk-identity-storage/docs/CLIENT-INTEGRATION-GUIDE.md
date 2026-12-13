@@ -23,7 +23,7 @@ MIS is consumed as a managed storage platform. Clients integrate through a versi
 
 ## Client API surface
 
-The initial versioned API is designed around:
+The current versioned API implementation includes:
 - `POST /v1/identities/{identityId}/records` — create an approved record.
 - `GET /v1/identities/{identityId}/records?limit=25&cursor=...` — list records using cursor pagination (default 25; maximum 100 per page).
 - `GET /v1/identities/{identityId}/records/{recordId}` — retrieve a record.
@@ -32,7 +32,7 @@ The initial versioned API is designed around:
 
 The list response contains `items` and `nextCursor`; pass a non-null `nextCursor` unchanged as the next request's `cursor` parameter. Cursors are bound to the requested tenant/identity partition and are not DynamoDB keys.
 
-The API contract must not expose DynamoDB keys, AWS account details or internal infrastructure identifiers.
+The API contract must not expose DynamoDB keys, AWS account details or internal infrastructure identifiers. The restore request/status endpoints are documented in OpenAPI; the current restore worker does not yet make archived data readable through GET/list.
 
 ### Request IDs and monthly request allowance
 
@@ -52,4 +52,4 @@ Clients remain responsible for lawful collection and use of their data, notices 
 
 ## Current limitations
 
-This guide describes the intended product experience. MIS is not production-ready or commercially available. Tenant provisioning, credential issuance, billing, support operations, production API hosting and a production data adapter remain to be implemented and security-reviewed.
+This guide describes the intended customer experience, not a currently available service. The record API, JWT/JWKS validation and DynamoDB adapter are implemented on the open PR #6 branch. Tenant provisioning/operator authentication, application credential issuance, production API hosting, SDKs, usage sink/scheduler, customer support workflows, billing and security/operational qualification remain incomplete. The reported DynamoDB table has not been independently verified. MIS is not production-ready or commercially available.
