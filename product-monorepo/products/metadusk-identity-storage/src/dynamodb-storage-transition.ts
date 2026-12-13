@@ -7,7 +7,6 @@ import {
   type DynamoDBDocumentClient,
 } from "@aws-sdk/lib-dynamodb";
 import type { S3GlacierArchiveObjectStore } from "./s3-glacier-archive-store.js";
-import { lifecycleRecordDigest } from "./storage-transition.js";
 import type {
   LifecycleRecord,
   LifecycleSourceSnapshot,
@@ -275,10 +274,7 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
       transitionId: input.transitionId,
       destination,
     });
-    if (!destinationCheck || destinationCheck.digest !== source.archiveDigest ||
-        (destinationCheck.record !== undefined &&
-          (destinationCheck.record.version !== input.expectedVersion ||
-           lifecycleRecordDigest(destinationCheck.record) !== source.archiveDigest))) {
+    if (!destinationCheck || destinationCheck.digest !== source.archiveDigest) {
       throw new Error("ARCHIVE_DESTINATION_VERIFICATION_FAILED");
     }
 
@@ -334,7 +330,7 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
           {
             Update: {
               TableName: this.tableName,
-              Key,
+              Key: key,
               UpdateExpression: "SET storageState = :archived, archiveCleanedAt = :now REMOVE #data",
               ConditionExpression: "#version = :version AND storageState = :pending AND archiveTransitionId = :transitionId AND archiveDigest = :digest AND archiveRef = :archiveRef",
               ExpressionAttributeNames: { "#version": "version", "#data": "data" },
@@ -365,7 +361,7 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
       return "DELETED";
     } catch (error) {
       if (error instanceof Error && error.name === "TransactionCanceledException") {
-        const latest = await this.client.send(new GetCommand({ TableName: this.tableName, Key, ConsistentRead: true }));
+        const latest = await this.client.send(new GetCommand({ TableName: this.tableName, Key: key, ConsistentRead: true }));
         if (latest.Item?.storageState === "ARCHIVED" &&
             latest.Item.version === input.expectedVersion &&
             latest.Item.archiveTransitionId === input.transitionId &&
