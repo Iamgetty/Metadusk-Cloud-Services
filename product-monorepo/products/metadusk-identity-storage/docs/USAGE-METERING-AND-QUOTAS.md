@@ -55,3 +55,8 @@ Safety requirements:
 - The API currently returns `409 request_already_admitted` for a duplicate request ID rather than replaying the prior response.
 - A concrete downstream sink, scheduler/tenant-inventory source, dead-letter review/replay operator workflow, stuck-event alerting and operational dashboards remain outstanding. The worker defaults to 12 attempts with a one-second exponential base capped at one hour; MCS must approve these defaults and define poison-event handling before production use.
 - Request admission is now a hard quota boundary; commercial billing, invoice generation and payment collection are not implemented or approved.
+
+
+## Monthly request-counter reconciliation
+
+`UsageReconciliationService` compares a tenant's monthly `successfulRequests` counter with the count of durable `USAGE_EVENT#` items for that UTC month. It uses a tenant-partition Query with pagination (never a table Scan). Both preview and apply require the tenant to be SUSPENDED and the caller to have the MCS-only `mcs.mis.usage.reconcile` scope. Apply is a conditional transaction checking the exact tenant metadata version and expected old counter before replacing only `successfulRequests`; storage-byte accounting is not changed. A repeated reconciliation is idempotent. The service is exposed as an MCS worker factory; no public customer endpoint or scheduler is configured.
