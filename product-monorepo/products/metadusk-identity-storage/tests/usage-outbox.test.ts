@@ -1,0 +1,129 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import {
+  DynamoDbUsageOutboxRepository,
+  UsageOutboxRunner,
+  type PendingUsageEvent,
+  type UsageOutboxRepository,
+} from "../src/usage-outbox.js";
+
+const tenantId = `tnt_${"b".repeat(32)}`;
+const event = (eventId = "event_000000001"): PendingUsageEvent => ({
+  eventId, tenantId, operation: "record.create", occurredAt: "2026-12-13T00:00:00.000Z",
+  storageDeltaBytes: 0, month: "2026-12", deliveryStatus: "PENDING", admittedAt: "2026-12-13T00:00:00.000Z",
+});
+
+test("queries only the tenant usage-event partition and paginates until it finds pending events", async () => {
+  const commands: unknown[] = [];
+  let page = 0;
+  const client = {
+    async send(command: unknown) {
+      commands.push(command);
+      if (!(command instanceof QueryCommand)) throw new Error("Unexpected command");
+      page += 1;
+      if (page === 1) return { Items: [], LastEvaluatedKey: { PK: `TENANT#${tenantId}`, SK: "USAGE_EVENT#old" } };
+      return { Items: [event()] };
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const repository = new DynamoDbUsageOutboxRepository(client, "mis-identity-records");
+  const pending = await repository.listPending(tenantId, 10);
+  assert.equal(pending.length, 1);
+  assert.equal(commands.length, 2);
+  const first = commands[0] as QueryCommand;
+  assert.match(first.input.KeyConditionExpression ?? "", /begins_with\(SK/);
+  assert.equal(first.input.ExpressionAttributeValues?.[":pk"], `TENANT#${tenantId}`);
+  assert.equal(first.input.FilterExpression?.includes("PENDING"), true);
+  assert.equal(first.input.ExclusiveStartKey, undefined);
+  const second = commands[1] as QueryCommand;
+  assert.ok(second.input.ExclusiveStartKey);
+});
+
+test("claims pending event with a conditional lease and increments attempts", async () => {
+  let sent: UpdateCommand | undefined;
+  const client = {
+    async send(command: unknown) {
+      if (!(command instanceof UpdateCommand)) throw new Error("Unexpected command");
+      sent = command;
+      return { Attributes: { ...event(), deliveryStatus: "PROCESSING", leaseId: "lease_000000001", attempts: 1 } };
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const repository = new DynamoDbUsageOutboxRepository(client, "mis-identity-records");
+  const claimed = await repository.claim(tenantId, event().eventId, "lease_000000001", "2026-12-13T00:00:00.000Z", "2026-12-13T00:01:00.000Z");
+  assert.equal(claimed?.deliveryStatus, "PROCESSING");
+  assert.match(sent?.input.ConditionExpression ?? "", /deliveryStatus = :pending/);
+  assert.match(sent?.input.ConditionExpression ?? "", /leaseUntil <= :now/);
+  assert.match(sent?.input.UpdateExpression ?? "", /ADD attempts/);
+});
+
+test("claim returns null when another worker owns the lease", async () => {
+  const client = {
+    async send() {
+      const error = new Error("conditional check failed");
+      error.name = "ConditionalCheckFailedException";
+      throw error;
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const repository = new DynamoDbUsageOutboxRepository(client, "mis-identity-records");
+  assert.equal(await repository.claim(tenantId, event().eventId, "lease_000000001", "2026-12-13T00:00:00.000Z", "2026-12-13T00:01:00.000Z"), null);
+});
+
+class MemoryOutbox implements UsageOutboxRepository {
+  readonly items = new Map<string, PendingUsageEvent>();
+  async listPending(_tenantId: string, limit: number) {
+    return [...this.items.values()].filter(x => x.deliveryStatus === "PENDING").slice(0, limit);
+  }
+  async claim(_tenantId: string, eventId: string, leaseId: string, _now: string, leaseUntil: string) {
+    const current = this.items.get(eventId);
+    if (!current || current.deliveryStatus !== "PENDING") return null;
+    const claimed = { ...current, deliveryStatus: "PROCESSING" as const, leaseId, leaseUntil, attempts: (current.attempts ?? 0) + 1 };
+    this.items.set(eventId, claimed);
+    return claimed;
+  }
+  async markDelivered(_tenantId: string, eventId: string, leaseId: string, _at: string) {
+    const current = this.items.get(eventId);
+    if (!current || current.deliveryStatus !== "PROCESSING" || current.leaseId !== leaseId) return false;
+    this.items.set(eventId, { ...current, deliveryStatus: "DELIVERED", leaseId: undefined, leaseUntil: undefined });
+    return true;
+  }
+  async releaseForRetry(_tenantId: string, eventId: string, leaseId: string, _at: string) {
+    const current = this.items.get(eventId);
+    if (!current || current.deliveryStatus !== "PROCESSING" || current.leaseId !== leaseId) return false;
+    this.items.set(eventId, { ...current, deliveryStatus: "PENDING", leaseId: undefined, leaseUntil: undefined });
+    return true;
+  }
+}
+
+test("runner delivers and marks events delivered", async () => {
+  const repository = new MemoryOutbox();
+  repository.items.set(event().eventId, event());
+  const delivered: string[] = [];
+  const runner = new UsageOutboxRunner(repository, { async deliver(value) { delivered.push(value.eventId); } }, {
+    now: () => new Date("2026-12-13T00:00:00.000Z"),
+    createLeaseId: () => "lease_000000001",
+  });
+  const result = await runner.runTenant(tenantId);
+  assert.deepEqual(result, { discovered: 1, claimed: 1, delivered: 1, failed: 0, leaseLost: 0 });
+  assert.deepEqual(delivered, [event().eventId]);
+  assert.equal(repository.items.get(event().eventId)?.deliveryStatus, "DELIVERED");
+});
+
+test("runner releases failed delivery for retry without marking delivered", async () => {
+  const repository = new MemoryOutbox();
+  repository.items.set(event().eventId, event());
+  const runner = new UsageOutboxRunner(repository, { async deliver() { throw new Error("sink unavailable"); } }, {
+    now: () => new Date("2026-12-13T00:00:00.000Z"),
+    createLeaseId: () => "lease_000000002",
+  });
+  const result = await runner.runTenant(tenantId);
+  assert.equal(result.failed, 1);
+  assert.equal(repository.items.get(event().eventId)?.deliveryStatus, "PENDING");
+});
+
+test("runner validates tenant batch and lease configuration", async () => {
+  const repository = new MemoryOutbox();
+  assert.throws(() => new UsageOutboxRunner(repository, { async deliver() {} }, { batchSize: 101 }));
+  const runner = new UsageOutboxRunner(repository, { async deliver() {} });
+  await assert.rejects(runner.runTenant("not-a-tenant"), /tenantId is invalid/);
+});
