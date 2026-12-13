@@ -37,7 +37,7 @@ This is implementation code, not proof of a production service. The tenant opera
 
 ## AWS boundary
 
-The operator previously reported a DynamoDB table named `mis-identity-records` in `eu-north-1`. This has not been independently inspected here. No archive bucket, KMS key, warm table, IAM role/policy, scheduler or production deployment has been created or verified by this implementation workflow. A DynamoDB Local integration test is now part of CI; real AWS integration and reviewed IaC remain outstanding.
+The existing DynamoDB hot table `mis-identity-records` was inspected read-only on 2026-12-13: ACTIVE in `eu-north-1`, PAY_PER_REQUEST, STANDARD, PK/SK String, deletion protection enabled, PITR enabled for 35 days and zero items. No warm table, MIS archive bucket or MIS-specific KMS alias was found. See [AWS Environment Baseline](docs/AWS-ENVIRONMENT-BASELINE.md). No AWS resources or policies were changed; real AWS integration and reviewed IaC remain outstanding.
 
 ## Local development
 
