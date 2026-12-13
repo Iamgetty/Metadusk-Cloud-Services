@@ -12,6 +12,7 @@ interface StoredArchiveManifest {
   readonly digest?: string;
   readonly storageClass?: string;
   readonly state?: string;
+  readonly restoreAvailableUntil?: number;
 }
 
 export class DynamoDbArchiveManifestRepository implements ArchiveManifestRepository {
@@ -47,7 +48,7 @@ export class DynamoDbArchiveManifestRepository implements ArchiveManifestReposit
         typeof manifest.transitionId !== "string" || !manifest.transitionId.trim() ||
         typeof manifest.digest !== "string" || !/^[a-f0-9]{64}$/.test(manifest.digest) ||
         !["S3_GLACIER_INSTANT_RETRIEVAL", "S3_GLACIER_FLEXIBLE_RETRIEVAL", "S3_GLACIER_DEEP_ARCHIVE"].includes(String(manifest.storageClass)) ||
-        !["ARCHIVE_PENDING_CLEANUP", "ARCHIVED", "RESTORING", "AVAILABLE"].includes(String(manifest.state))) {
+        !["ARCHIVE_PENDING_CLEANUP", "ARCHIVED", "RESTORING", "AVAILABLE", "REHYDRATED"].includes(String(manifest.state))) {
       return null;
     }
     return {
@@ -60,6 +61,7 @@ export class DynamoDbArchiveManifestRepository implements ArchiveManifestReposit
       digest: manifest.digest,
       storageClass: manifest.storageClass as ArchivedRecordManifest["storageClass"],
       state: manifest.state as ArchivedRecordManifest["state"],
+      ...(Number.isSafeInteger(manifest.restoreAvailableUntil) ? { restoreAvailableUntil: manifest.restoreAvailableUntil } : {}),
     };
   }
 
