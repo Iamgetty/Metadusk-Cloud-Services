@@ -118,6 +118,7 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
     records.getIdempotencyResult({ tenantId, ...createKey, requestFingerprint: "d".repeat(64) }),
     IdempotencyConflictError,
   );
+  await records.delete({ tenantId, identityId, recordId: "record_competing_01", expectedVersion: 1 });
 
   const updated: IdentityRecord = {
     ...record, version: 2, data: { displayName: "Updated hot payload" },
