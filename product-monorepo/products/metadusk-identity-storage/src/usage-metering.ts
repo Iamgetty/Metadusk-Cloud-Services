@@ -1,7 +1,7 @@
 import { GetCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 
-export type MeteredOperation = "record.create" | "record.read" | "record.list" | "record.update" | "record.delete";
+export type MeteredOperation = "record.create" | "record.read" | "record.list" | "record.update" | "record.delete" | "record.restore.request" | "record.restore.status";
 
 export interface UsageQuota {
   readonly monthlyRequests: number | null;
@@ -54,7 +54,7 @@ function monthOf(timestamp: string): string {
 function validateEvent(event: UsageEvent): void {
   if (!/^[A-Za-z0-9_-]{12,128}$/.test(event.eventId)) throw new InvalidUsageEventError("eventId must be an opaque idempotency key.");
   if (!/^tnt_[A-Za-z0-9_-]{16,80}$/.test(event.tenantId)) throw new InvalidUsageEventError("tenantId is invalid.");
-  if (!["record.create", "record.read", "record.list", "record.update", "record.delete"].includes(event.operation)) {
+  if (!["record.create", "record.read", "record.list", "record.update", "record.delete", "record.restore.request", "record.restore.status"].includes(event.operation)) {
     throw new InvalidUsageEventError("operation is invalid.");
   }
   if (!Number.isSafeInteger(event.storageDeltaBytes) || event.storageDeltaBytes < -1_000_000_000_000 || event.storageDeltaBytes > 1_000_000_000_000) {
