@@ -38,6 +38,7 @@ interface StoredActivityItem {
   readonly identityId?: string;
   readonly recordId?: string;
   readonly lastActivityAt?: string;
+  readonly lastActivityAtEpochMs?: number;
 }
 
 async function queryAll(
@@ -112,11 +113,13 @@ export class DynamoDbStorageLifecycleInventory {
             activity.tenantId !== input.tenantId ||
             activity.identityId !== identityId ||
             typeof activity.recordId !== "string" ||
-            typeof activity.lastActivityAt !== "string") {
+            typeof activity.lastActivityAt !== "string" ||
+            !Number.isSafeInteger(activity.lastActivityAtEpochMs)) {
           throw new Error("Lifecycle activity metadata is incomplete or outside the verified tenant identity.");
         }
-        if (!Number.isFinite(Date.parse(activity.lastActivityAt))) {
-          throw new Error("Lifecycle activity metadata contains an invalid timestamp.");
+        const activityTimestamp = Date.parse(activity.lastActivityAt);
+        if (!Number.isFinite(activityTimestamp) || activity.lastActivityAtEpochMs !== activityTimestamp) {
+          throw new Error("Lifecycle activity metadata contains an invalid or inconsistent timestamp.");
         }
         activityByRecord.set(activity.recordId, activity.lastActivityAt);
       }
