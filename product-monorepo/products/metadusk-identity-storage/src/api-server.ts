@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { authenticateBearer, AuthenticationError, createJwtVerifier, type TokenVerifier } from "./auth.js";
 import { IdentityRecordService, RecordNotFoundError, VersionConflictError } from "./identity-record-service.js";
@@ -35,7 +36,7 @@ function requestId(request: IncomingMessage): string {
   const supplied = request.headers["x-request-id"];
   return typeof supplied === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(supplied)
     ? supplied
-    : crypto.randomUUID();
+    : randomUUID();
 }
 
 async function readJson(request: IncomingMessage): Promise<unknown> {
@@ -80,7 +81,11 @@ export function createMisApiServer(options: {
   audit?: AuditWriter;
 }): Server {
   const windows = new Map<string, { start: number; count: number }>();
-  const audit = options.audit ?? (async () => undefined);
+  const audit: AuditWriter = options.audit ?? (async (event) => {
+    // Runtime log collection (for example CloudWatch) must retain this stream.
+    // Audit payloads intentionally contain identifiers and action metadata only.
+    process.stdout.write(JSON.stringify({ level: "audit", ...event }) + "\\n");
+  });
 
   return createServer(async (request, response) => {
     const id = requestId(request);
