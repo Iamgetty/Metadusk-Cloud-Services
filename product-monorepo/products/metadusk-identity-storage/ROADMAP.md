@@ -27,7 +27,7 @@ The canonical product workspace currently exists on the open PR branch, not yet 
 
 **Rules:** PR #5 → PR #6 is the only active merge chain. Do not merge PR #4 or recreate its files in the canonical workspace. Keep `services/storage/mis/` as a pointer/documentation location only; implementation belongs in the canonical product directory. No PR merge, AWS provisioning, paid retrieval or deployment without explicit approval.
 
-**Latest checked branch verification:** CI run #362 passed on commit `6ad0edd0f0f17d26e5d070f2417928d5c53989e1`, including type-check, build, full test suite, DynamoDB Local hot/warm/cold integration, concurrent tenant rate-limit qualification and suspended-tenant usage-counter reconciliation. Later documentation and runbook commits are awaiting exact-head CI. CI success, including DynamoDB Local, is not real AWS integration or production-readiness evidence.
+**Latest checked branch verification:** CI run #382 passed on exact PR #6 head `15b038f30843f2385f6e569ac4b4b4f84613d8aa`, including type-check, production build, full test suite and DynamoDB Local integration. Coverage includes hot CRUD/quotas, cross-tenant HTTP isolation, JWT/JWKS rotation, OpenAPI route mapping, concurrent distributed tenant rate limiting, warm/cold movement and rehydration, restore expiry, sanitized usage delivery, audited dead-letter replay and suspended-tenant usage reconciliation. PR #5 and PR #6 currently report mergeable, but both remain open and unmerged. CI success is not real AWS integration or production-readiness evidence.
 
 ## 3. Three-programme delivery structure
 
