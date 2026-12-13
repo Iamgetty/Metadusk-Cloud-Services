@@ -1,0 +1,144 @@
+import { randomUUID } from "node:crypto";
+import type {
+  AuthenticatedTenantContext,
+  CreateIdentityRecordInput,
+  IdentityRecord,
+  IdentityRecordRepository,
+} from "./types.js";
+import { assertOpaqueId, validateCreateRecordInput } from "./validation.js";
+
+export class RecordNotFoundError extends Error {
+  constructor() {
+    super("Identity record not found.");
+    this.name = "RecordNotFoundError";
+  }
+}
+
+export class VersionConflictError extends Error {
+  constructor() {
+    super("Identity record version conflict.");
+    this.name = "VersionConflictError";
+  }
+}
+
+function requireTenant(context: AuthenticatedTenantContext): string {
+  // The HTTP authentication middleware must construct this context from
+  // validated credentials. Never populate it from a client-supplied tenant ID.
+  if (!context?.tenantId || !context.subjectId) {
+    throw new Error("Authenticated tenant context is required.");
+  }
+  if (!context.scopes.includes("mis.records.write") &&
+      !context.scopes.includes("mis.records.read")) {
+    throw new Error("MIS record scope is required.");
+  }
+  assertOpaqueId(context.tenantId, "tenantId");
+  return context.tenantId;
+}
+
+export class IdentityRecordService {
+  constructor(
+    private readonly repository: IdentityRecordRepository,
+    private readonly now: () => Date = () => new Date(),
+    private readonly newId: () => string = randomUUID,
+  ) {}
+
+  async create(
+    context: AuthenticatedTenantContext,
+    identityId: string,
+    input: CreateIdentityRecordInput,
+  ): Promise<IdentityRecord> {
+    const tenantId = requireTenant(context);
+    if (!context.scopes.includes("mis.records.write")) {
+      throw new Error("Write scope is required.");
+    }
+    assertOpaqueId(identityId, "identityId");
+    validateCreateRecordInput(input);
+
+    const timestamp = this.now().toISOString();
+    const record: IdentityRecord = {
+      tenantId,
+      identityId,
+      recordId: this.newId(),
+      recordType: input.recordType,
+      schemaVersion: input.schemaVersion,
+      version: 1,
+      data: input.data,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    await this.repository.put({ tenantId, identityId, record });
+    return record;
+  }
+
+  async get(
+    context: AuthenticatedTenantContext,
+    identityId: string,
+    recordId: string,
+  ): Promise<IdentityRecord> {
+    const tenantId = requireTenant(context);
+    if (!context.scopes.includes("mis.records.read")) {
+      throw new Error("Read scope is required.");
+    }
+    assertOpaqueId(identityId, "identityId");
+    assertOpaqueId(recordId, "recordId");
+    const record = await this.repository.get({ tenantId, identityId, recordId });
+    if (!record || record.tenantId !== tenantId) throw new RecordNotFoundError();
+    return record;
+  }
+
+  async update(
+    context: AuthenticatedTenantContext,
+    identityId: string,
+    recordId: string,
+    input: CreateIdentityRecordInput,
+    expectedVersion: number,
+  ): Promise<IdentityRecord> {
+    const tenantId = requireTenant(context);
+    if (!context.scopes.includes("mis.records.write")) {
+      throw new Error("Write scope is required.");
+    }
+    assertOpaqueId(identityId, "identityId");
+    assertOpaqueId(recordId, "recordId");
+    validateCreateRecordInput(input);
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+      throw new Error("A valid expectedVersion is required.");
+    }
+    const current = await this.repository.get({ tenantId, identityId, recordId });
+    if (!current) throw new RecordNotFoundError();
+    if (current.version !== expectedVersion) throw new VersionConflictError();
+
+    const updated: IdentityRecord = {
+      ...current,
+      recordType: input.recordType,
+      schemaVersion: input.schemaVersion,
+      data: input.data,
+      version: current.version + 1,
+      updatedAt: this.now().toISOString(),
+    };
+    await this.repository.put({
+      tenantId,
+      identityId,
+      record: updated,
+      expectedVersion,
+    });
+    return updated;
+  }
+
+  async delete(
+    context: AuthenticatedTenantContext,
+    identityId: string,
+    recordId: string,
+    expectedVersion: number,
+  ): Promise<void> {
+    const tenantId = requireTenant(context);
+    if (!context.scopes.includes("mis.records.write")) {
+      throw new Error("Write scope is required.");
+    }
+    assertOpaqueId(identityId, "identityId");
+    assertOpaqueId(recordId, "recordId");
+    const current = await this.repository.get({ tenantId, identityId, recordId });
+    if (!current) throw new RecordNotFoundError();
+    if (current.version !== expectedVersion) throw new VersionConflictError();
+    await this.repository.delete({ tenantId, identityId, recordId, expectedVersion });
+  }
+}
