@@ -134,7 +134,12 @@ export function createMisApiServer(options: {
       storageDeltaBytes: 0,
       requestFingerprint: fingerprint,
     });
-    if (result === "duplicate") throw new DuplicateUsageEventError();
+    if (result === "duplicate" &&
+        operation !== "record.read" &&
+        operation !== "record.list" &&
+        operation !== "record.restore.status") {
+      throw new DuplicateUsageEventError();
+    }
   };
 
   return createServer(async (request, response) => {
