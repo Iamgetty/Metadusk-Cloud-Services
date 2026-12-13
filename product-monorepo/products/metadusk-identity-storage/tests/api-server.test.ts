@@ -21,6 +21,12 @@ class TestRepository implements IdentityRecordRepository {
   async get(input: { tenantId: string; identityId: string; recordId: string }) {
     return this.records.get(this.key(input.tenantId, input.identityId, input.recordId)) ?? null;
   }
+  async list(input: { tenantId: string; identityId: string; limit: number; cursor?: string }) {
+    const items = [...this.records.values()]
+      .filter((record) => record.tenantId === input.tenantId && record.identityId === input.identityId)
+      .slice(0, input.limit);
+    return { items, nextCursor: null };
+  }
   async delete(input: { tenantId: string; identityId: string; recordId: string; expectedVersion: number }) {
     const key = this.key(input.tenantId, input.identityId, input.recordId);
     if (this.records.get(key)?.version !== input.expectedVersion) throw new Error("conditional delete failed");
@@ -54,6 +60,15 @@ test("HTTP API authenticates and creates tenant-scoped records", async (t) => {
   const record = await created.json() as IdentityRecord;
   assert.equal(record.tenantId, "tenant_0001");
   assert.equal(created.headers.get("location")?.endsWith(record.recordId), true);
+
+  const listed = await fetch(`${base}/v1/identities/identity_0001/records?limit=10`, {
+    headers: { authorization: "Bearer valid" },
+  });
+  assert.equal(listed.status, 200);
+  const page = await listed.json() as { items: IdentityRecord[]; nextCursor: string | null };
+  assert.equal(page.items.length, 1);
+  assert.equal(page.items[0]?.recordId, record.recordId);
+  assert.equal(page.nextCursor, null);
 
   const fetched = await fetch(`${base}/v1/identities/identity_0001/records/${record.recordId}`, {
     headers: { authorization: "Bearer valid" },
