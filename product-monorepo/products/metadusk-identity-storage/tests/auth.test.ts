@@ -91,7 +91,7 @@ test("cryptographically verifies RS256 JWT issuer, audience, expiry and JWKS key
     else process.env.MIS_JWT_AUDIENCE = originalEnv.audience;
   });
 
-  const verifier = createJwtVerifier();
+  const verifier = createJwtVerifier({ jwksCooldownDuration: 0 });
   const token = async (key: typeof first, kid: string, aud = audience, expires = "5m") =>
     new SignJWT({
       tenant_id: "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
