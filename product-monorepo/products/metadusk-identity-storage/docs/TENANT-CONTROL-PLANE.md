@@ -55,3 +55,22 @@ The same private listener exposes lifecycle policy authoring and approval:
 - `POST /internal/v1/tenants/{tenantId}/identities/{identityId}/records/{recordId}/lifecycle-policy/approve` requires `mcs.mis.lifecycle.policies.approve`.
 
 Policy authoring is allowed only for ACTIVE or SUSPENDED tenants. Submission and approval write policy metadata and policy audit items atomically. The creator cannot approve their own policy. The lifecycle policy resolver consumes only APPROVED policy records.
+
+
+## Organisation review workflow
+
+Organisation review is a separate MCS case record, created before tenant provisioning. It uses the existing MIS DynamoDB table with a separate key namespace:
+- `PK = ORG_REVIEW#<review-case-id>`
+- `SK = CASE`
+- `SK = AUDIT#<zero-padded-version>` for immutable submission/decision events.
+
+The review case stores a structured intake: organisation display name, opaque references to MCS legal-entity/contact/evidence systems, service purpose, permitted data categories, residency/cross-border requirements, retention/legal-hold expectations, expected monthly volumes and requested API scopes. MIS does not store document contents, personal-document contents, credentials or raw identity documents.
+
+Private MCS routes:
+- `POST /internal/v1/organisation-reviews` — submit an intake case; requires `mcs.mis.organisations.review`.
+- `GET /internal/v1/organisation-reviews/{reviewCaseId}` — read a case; requires `mcs.mis.organisations.review`.
+- `POST /internal/v1/organisation-reviews/{reviewCaseId}/decision` — decide NEEDS_INFORMATION, REJECTED or APPROVED; requires `mcs.mis.organisations.approve`.
+
+Approval is version-conditional and two-person: the submitter cannot approve their own case. An APPROVED decision must include explicit region, retention days, storage-byte limit, monthly request limit and approved scopes. Approved scopes must be a subset of requested scopes. No plan, price, quota, region or retention default is inferred by MIS. Review case mutation and audit event are committed in one DynamoDB transaction.
+
+The workflow currently records and approves the service configuration but does not yet atomically provision a tenant from the approved case. The approved values must be used as the inputs to the existing tenant provision workflow until that composition is implemented and tested. MCS policy criteria, support tooling, private deployment and external audit forwarding remain outside this code-only capability.
