@@ -1,0 +1,69 @@
+import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
+import type { AuthenticatedTenantContext } from "./types.js";
+
+export class AuthenticationError extends Error {
+  constructor(message = "Unauthenticated.") {
+    super(message);
+    this.name = "AuthenticationError";
+  }
+}
+
+export type TokenVerifier = (token: string) => Promise<JWTPayload>;
+
+function requiredEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Required MIS authentication setting is missing: ${name}`);
+  return value;
+}
+
+export function createJwtVerifier(): TokenVerifier {
+  const jwksUrl = new URL(requiredEnv("MIS_JWKS_URL"));
+  const issuer = requiredEnv("MIS_JWT_ISSUER");
+  const audience = requiredEnv("MIS_JWT_AUDIENCE");
+  const jwks = createRemoteJWKSet(jwksUrl);
+  return async (token) => {
+    const { payload } = await jwtVerify(token, jwks, {
+      issuer,
+      audience,
+      algorithms: ["RS256", "ES256"],
+      clockTolerance: 5,
+    });
+    return payload;
+  };
+}
+
+function claimString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+export function tenantContextFromClaims(
+  claims: JWTPayload,
+): AuthenticatedTenantContext {
+  const tenantId = claimString(claims.tenant_id);
+  const subjectId = claimString(claims.sub);
+  const rawScopes = claims.scope ?? claims.scp;
+  const scopes = Array.isArray(rawScopes)
+    ? rawScopes.filter((value): value is string => typeof value === "string")
+    : typeof rawScopes === "string"
+      ? rawScopes.split(/\s+/).filter(Boolean)
+      : [];
+
+  if (!tenantId || !subjectId) {
+    throw new AuthenticationError("Token is missing required tenant or subject claims.");
+  }
+  return { tenantId, subjectId, scopes };
+}
+
+export async function authenticateBearer(
+  authorization: string | undefined,
+  verifyToken: TokenVerifier,
+): Promise<AuthenticatedTenantContext> {
+  const match = authorization?.match(/^Bearer\s+([^\s]+)$/i);
+  if (!match) throw new AuthenticationError();
+  try {
+    return tenantContextFromClaims(await verifyToken(match[1]));
+  } catch (error) {
+    if (error instanceof AuthenticationError) throw error;
+    throw new AuthenticationError();
+  }
+}
