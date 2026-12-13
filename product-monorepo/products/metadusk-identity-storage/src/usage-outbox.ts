@@ -18,7 +18,7 @@ export interface UsageOutboxRepository {
   listPending(tenantId: string, limit: number): Promise<PendingUsageEvent[]>;
   claim(tenantId: string, eventId: string, leaseId: string, now: string, leaseUntil: string): Promise<PendingUsageEvent | null>;
   markDelivered(tenantId: string, eventId: string, leaseId: string, deliveredAt: string): Promise<boolean>;
-  releaseForRetry(tenantId: string, eventId: string, leaseId: string, failedAt: string, retryAt: string): Promise<boolean>;
+  releaseForRetry(tenantId: string, eventId: string, leaseId: string, failedAt: string, retryAt: string, deadLetter: boolean): Promise<boolean>;
 }
 
 function assertTenantId(tenantId: string): void {
@@ -110,16 +110,16 @@ export class DynamoDbUsageOutboxRepository implements UsageOutboxRepository {
     }
   }
 
-  async releaseForRetry(tenantId: string, eventId: string, leaseId: string, failedAt: string, retryAt: string): Promise<boolean> {
+  async releaseForRetry(tenantId: string, eventId: string, leaseId: string, failedAt: string, retryAt: string, deadLetter: boolean): Promise<boolean> {
     assertTenantId(tenantId); assertEventId(eventId);
     try {
       await this.client.send(new UpdateCommand({
         TableName: this.tableName,
         Key: { PK: `TENANT#${tenantId}`, SK: `USAGE_EVENT#${eventId}` },
-        UpdateExpression: "SET #deliveryStatus = :pending, lastFailedAt = :failedAt, nextAttemptAt = :retryAt REMOVE leaseId, leaseUntil",
+        UpdateExpression: deadLetter ? "SET #deliveryStatus = :deadLetter, lastFailedAt = :failedAt REMOVE leaseId, leaseUntil, nextAttemptAt" : "SET #deliveryStatus = :pending, lastFailedAt = :failedAt, nextAttemptAt = :retryAt REMOVE leaseId, leaseUntil",
         ConditionExpression: "#deliveryStatus = :processing AND leaseId = :leaseId",
         ExpressionAttributeNames: { "#deliveryStatus": "deliveryStatus" },
-        ExpressionAttributeValues: { ":pending": "PENDING", ":processing": "PROCESSING", ":leaseId": leaseId, ":failedAt": failedAt, ":retryAt": retryAt },
+        ExpressionAttributeValues: { ":pending": "PENDING", ":processing": "PROCESSING", ":deadLetter": "DEAD_LETTER", ":leaseId": leaseId, ":failedAt": failedAt, ":retryAt": retryAt },
       }));
       return true;
     } catch (error) {
@@ -139,10 +139,12 @@ export interface UsageOutboxRunResult {
   readonly delivered: number;
   readonly failed: number;
   readonly leaseLost: number;
+  readonly deadLettered: number;
 }
 export interface UsageOutboxRunnerOptions {
   readonly batchSize?: number;
   readonly leaseMilliseconds?: number;
+  readonly maxAttempts?: number;
   readonly now?: () => Date;
   readonly createLeaseId?: () => string;
 }
@@ -151,6 +153,7 @@ export interface UsageOutboxRunnerOptions {
 export class UsageOutboxRunner {
   private readonly batchSize: number;
   private readonly leaseMilliseconds: number;
+  private readonly maxAttempts: number;
   private readonly now: () => Date;
   private readonly createLeaseId: () => string;
 
@@ -161,15 +164,17 @@ export class UsageOutboxRunner {
   ) {
     this.batchSize = options.batchSize ?? 25;
     this.leaseMilliseconds = options.leaseMilliseconds ?? 60_000;
+    this.maxAttempts = options.maxAttempts ?? 12;
     this.now = options.now ?? (() => new Date());
     this.createLeaseId = options.createLeaseId ?? (() => randomUUID().replace(/-/g, ""));
     if (!Number.isSafeInteger(this.batchSize) || this.batchSize < 1 || this.batchSize > 100) throw new Error("batchSize must be between 1 and 100.");
+    if (!Number.isSafeInteger(this.maxAttempts) || this.maxAttempts < 1 || this.maxAttempts > 100) throw new Error("maxAttempts must be between 1 and 100.");
     if (!Number.isSafeInteger(this.leaseMilliseconds) || this.leaseMilliseconds < 1_000 || this.leaseMilliseconds > 15 * 60_000) throw new Error("leaseMilliseconds must be between 1 second and 15 minutes.");
   }
 
   async runTenant(tenantId: string): Promise<UsageOutboxRunResult> {
     const pending = await this.repository.listPending(tenantId, this.batchSize);
-    let claimed = 0, delivered = 0, failed = 0, leaseLost = 0;
+    let claimed = 0, delivered = 0, failed = 0, leaseLost = 0, deadLettered = 0;
     for (const candidate of pending) {
       const started = this.now();
       const leaseId = this.createLeaseId();
@@ -186,11 +191,13 @@ export class UsageOutboxRunner {
         const failedAt = this.now();
         const delayMs = Math.min(60 * 60_000, 1_000 * (2 ** Math.min(Math.max((event.attempts ?? 1) - 1, 0), 12)));
         const retryAt = new Date(failedAt.getTime() + delayMs).toISOString();
-        const released = await this.repository.releaseForRetry(tenantId, event.eventId, leaseId, failedAt.toISOString(), retryAt);
-        if (released) failed += 1;
+        const deadLetter = (event.attempts ?? 1) >= this.maxAttempts;
+        const released = await this.repository.releaseForRetry(tenantId, event.eventId, leaseId, failedAt.toISOString(), retryAt, deadLetter);
+        if (released && deadLetter) deadLettered += 1;
+        else if (released) failed += 1;
         else leaseLost += 1;
       }
     }
-    return { discovered: pending.length, claimed, delivered, failed, leaseLost };
+    return { discovered: pending.length, claimed, delivered, failed, leaseLost, deadLettered };
   }
 }
