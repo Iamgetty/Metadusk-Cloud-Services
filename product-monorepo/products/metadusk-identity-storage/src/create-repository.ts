@@ -2,6 +2,7 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbIdentityRecordRepository } from "./dynamodb-identity-record-repository.js";
 import { DynamoDbTenantMetadataRepository } from "./tenant-control-plane.js";
+import { DynamoDbUsageRepository } from "./usage-metering.js";
 
 function createDocumentClient(): DynamoDBDocumentClient {
   const region = process.env.AWS_REGION ?? "eu-north-1";
@@ -32,4 +33,9 @@ export function createIdentityRecordRepository() {
  */
 export function createTenantMetadataRepository() {
   return new DynamoDbTenantMetadataRepository(createDocumentClient(), requiredTableName());
+}
+
+/** Creates the durable MIS usage ledger repository on the existing table. */
+export function createUsageRepository() {
+  return new DynamoDbUsageRepository(createDocumentClient(), requiredTableName());
 }
