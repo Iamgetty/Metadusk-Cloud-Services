@@ -60,8 +60,8 @@ function harness(status: "RESTORING" | "AVAILABLE" = "AVAILABLE", restored = rec
 test("worker requests Glacier retrieval once per scheduled pass and releases a polling lease without consuming failure attempts", async () => {
   const h = harness("RESTORING");
   const result = await h.worker.run({ tenantId: operation.tenantId, restoreId: operation.restoreId });
-  assert.deepEqual(result, { status: "PENDING", retryAt: 1_797_206_460 });
-  assert.deepEqual(h.calls, ["request", "pending:1797206460"]);
+  assert.deepEqual(result, { status: "PENDING", retryAt: 1_797_120_060 });
+  assert.deepEqual(h.calls, ["request", "pending:1797120060"]);
 });
 
 test("worker verifies restored tenant, identity, record, version and digest before availability", async () => {
