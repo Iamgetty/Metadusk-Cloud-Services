@@ -19,13 +19,13 @@ Identity record partitions remain `TENANT#<tenant-id>#IDENTITY#<identity-id>`; t
 Stored metadata includes opaque tenant ID, display name, selected AWS region, retention policy days, storage-byte limit, monthly admitted-request limit, lifecycle status, version, timestamps and opaque operator IDs. A null monthly request limit means unlimited admission. Limits are assigned only by MCS and are never accepted from customer record API requests. Metadata does not contain credentials, identity documents or end-user identity records.
 
 ## Lifecycle
-- `PROVISIONING` → `ACTIVE` or `DELETION_PENDING`
+- `PROVISIONING` → `ACTIVE` or `DELETION_PENDING` (activation requires `mcs.mis.tenants.approve` and a different actor from the creator)
 - `ACTIVE` → `SUSPENDED` or `DELETION_PENDING`
 - `SUSPENDED` → `ACTIVE` or `DELETION_PENDING`
 - `DELETION_PENDING` → `DELETED`
 - `DELETED` is terminal.
 
-Every update uses an expected version and a DynamoDB conditional write. A stale or invalid transition fails closed.
+Every update uses an expected version and a DynamoDB conditional write. A stale or invalid transition fails closed. Provisioning and activation are two-person controlled: the creator cannot approve activation, and the approving operator ID/time are persisted as `approvedBy` and `approvedAt`.
 
 ## Internal MCS HTTP control plane
 
@@ -34,7 +34,7 @@ The implementation now includes a separate, explicitly constructed internal HTTP
 Routes:
 - `POST /internal/v1/tenants` — provision a tenant in `PROVISIONING`.
 - `GET /internal/v1/tenants/{tenantId}` — read tenant metadata.
-- `PATCH /internal/v1/tenants/{tenantId}/status` — version-checked lifecycle transition.
+- `PATCH /internal/v1/tenants/{tenantId}/status` — version-checked lifecycle transition. Moving a tenant from PROVISIONING to ACTIVE additionally requires `mcs.mis.tenants.approve` and a different operator from the creator.
 
 Every route requires a signed MCS JWT with `mcs.mis.tenants.manage`. MCS authentication uses a separate remote JWKS, issuer and audience configuration:
 - `MIS_MCS_JWKS_URL`
