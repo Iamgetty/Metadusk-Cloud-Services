@@ -57,7 +57,7 @@ paths:
         schema: { type: string, pattern: '^orgrev_[A-Za-z0-9_-]{32,64}$' }
     get:
       operationId: getOrganisationReview
-      description: Read an organisation review case. Requires mcs.mis.organisations.review.
+      description: Read an organisation review case. Requires mcs.mis.organisations.review or mcs.mis.organisations.approve.
       responses:
         '200': { description: Review case }
         '401': { description: Invalid MCS bearer token }
