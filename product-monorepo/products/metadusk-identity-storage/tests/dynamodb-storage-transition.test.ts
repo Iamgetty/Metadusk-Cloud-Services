@@ -117,6 +117,7 @@ test("verifies archive destination then atomically removes source payload and ma
   const repository = new DynamoDbStorageTransitionRepository(
     client as unknown as DynamoDBDocumentClient, "mis-table", archive as never,
     () => new Date("2026-12-13T00:00:00.000Z"),
+    { async readRecord() { throw new Error("not used"); }, async rehydrate() { return "CONFLICT" as const; } },
   );
   const result = await repository.deleteSourcePayload({ transitionId, leaseId, expectedVersion: 3 });
   assert.equal(result, "DELETED");
@@ -148,4 +149,13 @@ test("reads an already-cleaned source as a transitioned archive pointer for cras
   assert.equal(source?.state, "TRANSITIONED");
   assert.equal(source?.digest, "a".repeat(64));
   assert.deepEqual(source?.record.data, {});
+});
+
+test("keeps source payload when archive-aware customer read capability is not configured", async () => {
+  const fake = fakeClient();
+  const archive = { writeDestination: async () => ({ destinationRef: "ref" }), readDestination: async () => ({ digest: "a".repeat(64) }) };
+  const repository = new DynamoDbStorageTransitionRepository(fake.client, "mis-table", archive as never);
+  const result = await repository.deleteSourcePayload({ transitionId, leaseId: "unused", expectedVersion: 3 });
+  assert.equal(result, "RETAINED");
+  assert.equal(fake.commands.length, 0);
 });
