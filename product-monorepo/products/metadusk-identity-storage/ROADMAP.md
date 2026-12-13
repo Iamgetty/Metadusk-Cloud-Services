@@ -27,7 +27,7 @@ The canonical product workspace currently exists on the open PR branch, not yet 
 
 **Rules:** PR #5 → PR #6 is the only active merge chain. Do not merge PR #4 or recreate its files in the canonical workspace. Keep `services/storage/mis/` as a pointer/documentation location only; implementation belongs in the canonical product directory. No PR merge, AWS provisioning, paid retrieval or deployment without explicit approval.
 
-**Latest checked branch verification:** PR #6 head at last completed check `6aaede2f7a16ad3b9b549bc1e966df0dd73db040`; CI run #329 passed type-check, production build, automated tests and the DynamoDB Local integration suite. Runs #330–#331 are validating subsequent documentation/contract alignment commits. CI success, including DynamoDB Local, is not real AWS integration or production-readiness evidence.
+**Latest checked branch verification:** CI run #362 passed on commit `6ad0edd0f0f17d26e5d070f2417928d5c53989e1`, including type-check, build, full test suite, DynamoDB Local hot/warm/cold integration, concurrent tenant rate-limit qualification and suspended-tenant usage-counter reconciliation. Runs #363–#365 are validating later documentation alignment; record the exact latest head only after its run completes. CI success, including DynamoDB Local, is not real AWS integration or production-readiness evidence.
 
 ## 3. Three-programme delivery structure
 
@@ -77,7 +77,7 @@ Each batch has one bounded outcome. A batch is not complete merely because a typ
 **Exit gate:** canonical path accepted; one implementation location; PR dependency order clear.
 
 ### Stage 1 — Secure customer record API and hot storage
-**Status: Core implementation present; HTTP tenant-isolation regression matrix added; security and integration qualification remain.**
+**Status: Core implementation present; HTTP tenant-isolation matrix, distributed tenant throttling and route-level OpenAPI regression tests implemented; independent security and real AWS qualification remain.**
 
 | Batch | Work | Status |
 |---|---|---|
@@ -85,8 +85,8 @@ Each batch has one bounded outcome. A batch is not complete merely because a typ
 | 1.2 | Tenant-derived authorization, JWT/JWKS validation, scopes, prohibited-secret validation, optimistic concurrency | IMPLEMENTED; independent security review pending |
 | 1.3 | Query-only identity pagination, request limits, customer-safe record projection and audit events | IMPLEMENTED; API contract conformance review pending |
 | 1.4 | Foreign-tenant HTTP negative tests for GET/list/update/delete and authorization edge cases | IMPLEMENTED — HTTP regression test covers cross-tenant GET/list/update/delete and confirms owner data remains unchanged; earlier exact-head CI passed |
-| 1.5 | Validate DynamoDB expressions/transactions, concurrent writes and stale-version races | DYNAMODB LOCAL INTEGRATION SUITE PASSED CI #329 (hot CRUD, quota/idempotency, warm movement/read-through/rehydration, cold archive manifest rehydration and tenant audit); isolated real AWS qualification remains pending and requires approval |
-| 1.6 | JWKS rotation/cache refresh, token expiry/clock skew, distributed throttling and OpenAPI/server conformance | CRYPTOGRAPHIC RS256/JWKS rotation, issuer/audience and expiry tests passed CI #326; distributed throttling and full OpenAPI/server conformance remain pending |
+| 1.5 | Validate DynamoDB expressions/transactions, concurrent writes and stale-version races | DYNAMODB LOCAL INTEGRATION SUITE PASSED CI #362 (hot CRUD, quota/idempotency, warm movement/read-through/rehydration, cold archive manifest rehydration, tenant audit, concurrent distributed rate limiting and usage counter reconciliation); isolated real AWS qualification remains pending and requires approval |
+| 1.6 | JWKS rotation/cache refresh, token expiry/clock skew, distributed throttling and OpenAPI/server conformance | CRYPTOGRAPHIC RS256/JWKS rotation, issuer/audience and expiry tests passed CI #326; DynamoDB-backed tenant-wide 120-request/60-second fixed-window limiter and OpenAPI operation-to-handler regression test passed CI #346/#362; full schema-level OpenAPI/server conformance and independent security review remain pending |
 
 **Exit gate:** complete cross-tenant HTTP matrix, contract tests, concurrency tests and independent security review. Unit fakes are not evidence of real DynamoDB behavior.
 
@@ -105,7 +105,7 @@ Each batch has one bounded outcome. A batch is not complete merely because a typ
 **Exit gate:** an authorised MCS operator can onboard and manage a tenant end-to-end without direct database edits or customer-controlled tenant identifiers.
 
 ### Stage 3 — Usage metering, quotas and request reliability
-**Status: Atomic admission and quota primitives implemented; operational delivery/recovery remains.**
+**Status: Atomic admission, sanitized usage delivery adapter and monthly counter reconciliation implemented; write-response replay and operational delivery remain.**
 
 | Batch | Work | Status |
 |---|---|---|
@@ -113,15 +113,15 @@ Each batch has one bounded outcome. A batch is not complete merely because a typ
 | 3.2 | Atomic stored-byte accounting for record create/update/delete | IMPLEMENTED |
 | 3.3 | Suspended-tenant storage aggregate reconciliation | IMPLEMENTED as a guarded service; operator workflow/periodic operation pending |
 | 3.4 | Durable usage outbox, leases, retry/backoff and dead-letter state | IMPLEMENTED as a worker primitive |
-| 3.5 | Approved downstream sink, scheduler, trusted tenant inventory and dead-letter review/replay | BOUNDED RUNNER OVER MCS-VERIFIED TENANT INVENTORY IMPLEMENTED; approved sink, scheduler, inventory provider and dead-letter operator workflow pending |
-| 3.6 | Request response replay/recoverable state after admission but before operation completion | PARTIAL — SHA-256 canonical request fingerprint prevents idempotency-key reuse with a different request; original response replay and crash-safe operation completion remain unimplemented |
+| 3.5 | Approved downstream sink, scheduler, trusted tenant inventory and dead-letter review/replay | BOUNDED RUNNER OVER MCS-VERIFIED TENANT INVENTORY AND GENERIC HTTPS SINK ADAPTER IMPLEMENTED; approved endpoint/secret, scheduler, inventory provider and dead-letter operator workflow pending |
+| 3.6 | Request response replay/recoverable state after admission but before operation completion | PARTIAL — SHA-256 canonical fingerprint prevents key reuse with a different request; duplicate safe reads are re-executed without double metering. Durable write-response replay and crash-safe operation completion remain unimplemented |
 | 3.7 | Usage/counter reconciliation, drift alerts, tenant usage reporting and operator view | NOT IMPLEMENTED |
 | 3.8 | Commercial allowance/overage rules and billing integration | PRODUCT/COMMERCIAL DECISION PENDING; no billing or payment collection exists |
 
 **Exit gate:** recoverable request semantics, reconciled counters, observable outbox delivery and proven quota behavior. No invoice/payment work before commercial approval.
 
 ### Stage 4 — Tiered storage, archival and restore
-**Status: Warm/cold movement, customer archive-aware reads, rehydration and gated source cleanup implemented; infrastructure, cost and real AWS qualification remain.**
+**Status: Warm/cold movement, customer archive-aware reads, rehydration, restore-expiry ledger cleanup and gated source cleanup implemented; infrastructure, cost and real AWS qualification remain.**
 
 Approved direction:
 - **Hot:** existing DynamoDB Standard table.
@@ -139,7 +139,7 @@ Approved direction:
 | 4.7 | Durable restore ledger, tenant-authorized restore API/status endpoint and standalone leased restore worker | IMPLEMENTED; CI verified |
 | 4.8 | Warm DynamoDB Standard-IA repository, movement adapter and reconciliation | IMPLEMENTED — atomic hot→warm pointer move, verified GET/list read-through and warm→hot rehydration; AWS inspection confirms no warm table exists; Standard-IA table/IaC and AWS qualification pending |
 | 4.9 | Archive-aware GET/list routing and customer-visible restored-record read path | IMPLEMENTED — HOT/WARM/ARCHIVE_PENDING/ARCHIVED projections; Instant Retrieval direct reads; Flexible/Deep Archive returns explicit restore_required until available |
-| 4.10 | Safe warm/cold rehydration, version conflict handling and temporary restored-copy expiry/cleanup worker | WARM AND COLD REHYDRATION IMPLEMENTED with digest/version/tenant checks and transactional manifest update; restore-expiry cleanup worker remains |
+| 4.10 | Safe warm/cold rehydration, version conflict handling and temporary restored-copy expiry/cleanup worker | WARM AND COLD REHYDRATION IMPLEMENTED with digest/version/tenant checks and transactional manifest update; bounded MCS-inventory restore-expiry ledger worker implemented (S3 temporary copies expire under Glacier restore window); scheduler/inventory remains |
 | 4.11 | Retrieval tier/cost estimate and customer disclosure before any billable retrieval | NOT IMPLEMENTED |
 | 4.12 | Enable source payload cleanup only after archive reads, rehydration, restore expiry and recovery tests pass | GUARDED CLEANUP IMPLEMENTED; `MIS_ARCHIVE_READS_ENABLED` remains off. AWS inspection found no MIS archive bucket/KMS or warm table; production opt-in remains gated on provisioning approval, restore-expiry cleanup, AWS integration, failure recovery and cost disclosure |
 
@@ -223,14 +223,14 @@ Do not start later-stage commercial or launch tasks while an earlier stage has u
 Implemented code families on PR #6:
 - Customer API/auth/domain: `api-server.ts`, `auth.ts`, `identity-record-service.ts`, `validation.ts`, `types.ts`.
 - DynamoDB hot store and tenant control plane: `dynamodb-identity-record-repository.ts`, `tenant-control-plane.ts`.
-- Usage/quota/reconciliation: `usage-metering.ts`, `usage-outbox.ts`, `storage-reconciliation.ts`.
+- Usage/quota/reconciliation: `usage-metering.ts`, `usage-outbox.ts`, `http-usage-event-sink.ts`, `usage-reconciliation.ts`, `distributed-rate-limit.ts`, `storage-reconciliation.ts`.
 - Lifecycle policy/activity/inventory: `storage-lifecycle.ts`, `record-activity.ts`, `storage-lifecycle-inventory.ts`, `storage-activity-backfill.ts`, `lifecycle-policy-resolver.ts`, `lifecycle-policy-control-plane.ts`.
 - Durable transition/archive: `lifecycle-operation-ledger.ts`, `storage-transition.ts`, `dynamodb-storage-transition.ts`, `dynamodb-archived-record.ts`, `dynamodb-warm-storage.ts`, `s3-glacier-archive-store.ts`, `storage-archive-manifest.ts`.
-- Restore: `storage-restore-ledger.ts`, `storage-restore-service.ts`, `storage-restore-worker.ts`.
+- Restore: `storage-restore-ledger.ts`, `storage-restore-service.ts`, `storage-restore-worker.ts`, `storage-restore-expiry-worker.ts`.
 - MCS onboarding: `internal-control-plane-server.ts`, DII machine identity contract and tenant onboarding runbook.
 - API contract, Dockerfile, environment example, CI workflow and docs are present.
 
-The above is repository implementation, not a claim of live infrastructure. No production AWS setup, warm table, archive bucket, KMS key, IAM role, scheduler, sink, paid retrieval or deployment has been verified or created by this work.
+The above is repository implementation, not a claim of live infrastructure. No production AWS setup, warm table, MIS archive bucket, dedicated KMS key, IAM role, scheduler or approved downstream endpoint has been provisioned. Generic sink/worker adapters are code-only; no paid retrieval or deployment has been performed.
 
 ## 7. Completion and change-control rules
 
