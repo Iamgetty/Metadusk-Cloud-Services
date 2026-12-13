@@ -43,3 +43,18 @@ The public HTTP API now emits a durable usage event after each successful record
 The API uses its request ID as the event idempotency key. Replays with the same tenant and request ID are treated as already metered. Record payload storage bytes remain accounted for only by the atomic record mutation transactions; API usage events use a zero storage delta to prevent double counting.
 
 **Reliability boundary:** usage events are currently reporting telemetry, not a billing or access-control ledger. If the usage repository is temporarily unavailable after a record operation succeeds, the API logs the metering failure and still returns the completed operation result. This avoids reporting a successful mutation as failed, but can leave a usage-count gap. Do not use these counters for invoicing or hard quota admission until a transactional outbox / operation-level atomic metering design is implemented and reconciled.
+
+
+## Storage aggregate reconciliation
+
+An internal reconciliation service is implemented in `src/storage-reconciliation.ts`. It rebuilds `USAGE#STORAGE` from record payloads using partition-key `Query` operations only; it never uses a table Scan or requires a new index.
+
+Safety requirements:
+1. MCS must supply the complete identity ID inventory for the tenant and explicitly attest that the inventory is verified. MIS cannot infer identities that are absent from the supplied inventory.
+2. The tenant must be `SUSPENDED`. Normal record writes require `ACTIVE`, so suspension prevents concurrent mutations while reconciliation runs.
+3. The service reads the tenant metadata version before querying and condition-checks the same `SUSPENDED` status and version in the final transaction.
+4. Dry-run mode (`apply: false`) calculates and returns the byte total without writing.
+5. Apply mode conditionally replaces the aggregate only if the previous aggregate value is unchanged. A conflict stops the operation; it must be retried from a fresh dry run.
+6. MCS must review the calculated record count and byte total before transitioning the tenant back to `ACTIVE`.
+
+The service is an internal implementation primitive, not a public API route or a self-service client operation. No automatic identity discovery, tenant activation, or AWS resource creation is performed.
