@@ -74,3 +74,9 @@ Private MCS routes:
 Approval is version-conditional and two-person: the submitter cannot approve their own case. An APPROVED decision must include explicit region, retention days, storage-byte limit, monthly request limit and approved scopes. Approved scopes must be a subset of requested scopes. No plan, price, quota, region or retention default is inferred by MIS. Review case mutation and audit event are committed in one DynamoDB transaction.
 
 The workflow currently records and approves the service configuration but does not yet atomically provision a tenant from the approved case. The approved values must be used as the inputs to the existing tenant provision workflow until that composition is implemented and tested. MCS policy criteria, support tooling, private deployment and external audit forwarding remain outside this code-only capability.
+
+
+Approved review provisioning is available through:
+- `POST /internal/v1/organisation-reviews/{reviewCaseId}/provision` — requires `mcs.mis.tenants.manage` and the expected review version.
+
+The repository commits four DynamoDB transaction items on the existing table: the review case transition to PROVISIONED, the review audit event, the new tenant metadata in PROVISIONING, and the tenant's initial audit event. The approved region, retention, storage limit, monthly request limit and approved scopes are sourced from the approved review record; they are not re-entered at provisioning time. Tenant activation remains a separate two-person action under the existing tenant lifecycle API. A review cannot be provisioned twice.
