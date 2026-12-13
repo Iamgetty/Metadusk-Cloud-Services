@@ -7,7 +7,7 @@ import { StorageQuotaExceededError } from "./dynamodb-identity-record-repository
 import { InvalidRecordError } from "./validation.js";
 import type { CreateIdentityRecordInput } from "./types.js";
 import { createIdentityRecordRepository, createUsageRepository } from "./create-repository.js";
-import { DuplicateUsageEventError, UsageMeteringService, type MeteredOperation } from "./usage-metering.js";
+import { DuplicateUsageEventError, IdempotencyConflictError, MonthlyRequestQuotaExceededError, TenantNotActiveForUsageError, UsageMeteringService, type MeteredOperation } from "./usage-metering.js";
 import type { AuthenticatedTenantContext } from "./types.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -71,7 +71,9 @@ function expectedVersion(request: IncomingMessage): number {
 function statusFor(error: unknown): number {
   if (error instanceof AuthenticationError) return 401;
   if (error instanceof RecordNotFoundError) return 404;
-  if (error instanceof VersionConflictError || error instanceof StorageQuotaExceededError) return 409;
+  if (error instanceof VersionConflictError || error instanceof StorageQuotaExceededError || error instanceof IdempotencyConflictError || error instanceof DuplicateUsageEventError) return 409;
+  if (error instanceof MonthlyRequestQuotaExceededError) return 429;
+  if (error instanceof TenantNotActiveForUsageError) return 403;
   if (error instanceof InvalidRecordError || (error instanceof Error && /invalid pagination cursor|limit must be/i.test(error.message))) return 400;
   if (error && typeof error === "object" && "statusCode" in error && typeof error.statusCode === "number") return error.statusCode;
   if (error instanceof Error && /scope is required|not authorized/i.test(error.message)) return 403;
@@ -82,7 +84,7 @@ export function createMisApiServer(options: {
   service: IdentityRecordService;
   verifyToken: TokenVerifier;
   audit?: AuditWriter;
-  usage?: Pick<UsageMeteringService, "recordSuccessfulOperation">;
+  usage?: Pick<UsageMeteringService, "admitRequest">;
 }): Server {
   const windows = new Map<string, { start: number; count: number }>();
   const audit: AuditWriter = options.audit ?? (async (event) => {
@@ -91,27 +93,16 @@ export function createMisApiServer(options: {
     process.stdout.write(JSON.stringify({ level: "audit", ...event }) + "\n");
   });
 
-  const recordUsage = async (operation: MeteredOperation, context: AuthenticatedTenantContext, id: string) => {
+  const admitUsage = async (operation: MeteredOperation, context: AuthenticatedTenantContext, id: string) => {
     if (!options.usage) return;
-    try {
-      await options.usage.recordSuccessfulOperation({
-        eventId: id,
-        tenantId: context.tenantId,
-        operation,
-        occurredAt: new Date().toISOString(),
-        storageDeltaBytes: 0,
-      });
-    } catch (error) {
-      if (error instanceof DuplicateUsageEventError) return;
-      // Metering is reporting-only. Never turn a completed mutation into an
-      // apparent API failure if the usage ledger is temporarily unavailable.
-      process.stderr.write(JSON.stringify({
-        level: "error",
-        component: "mis-usage-metering",
-        requestId: id,
-        error: error instanceof Error ? error.message : "unknown",
-      }) + "\n");
-    }
+    const result = await options.usage.admitRequest({
+      eventId: id,
+      tenantId: context.tenantId,
+      operation,
+      occurredAt: new Date().toISOString(),
+      storageDeltaBytes: 0,
+    });
+    if (result === "duplicate") throw new DuplicateUsageEventError();
   };
 
   return createServer(async (request, response) => {
@@ -148,8 +139,8 @@ export function createMisApiServer(options: {
 
       if (request.method === "POST" && !recordId) {
         const input = await readJson(request) as CreateIdentityRecordInput;
+        await admitUsage("record.create", context, id);
         const record = await options.service.create(context, identityId, input);
-        await recordUsage("record.create", context, id);
         await audit({ event: "record.created", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId: record.recordId, requestId: id, timestamp: new Date().toISOString() });
         response.setHeader("location", `/v1/identities/${encodeURIComponent(identityId)}/records/${encodeURIComponent(record.recordId)}`);
         writeJson(response, 201, record);
@@ -159,30 +150,32 @@ export function createMisApiServer(options: {
         const rawLimit = parsedUrl.searchParams.get("limit");
         const limit = rawLimit === null ? 25 : Number(rawLimit);
         const cursor = parsedUrl.searchParams.get("cursor") ?? undefined;
+        await admitUsage("record.list", context, id);
         const page = await options.service.list(context, identityId, limit, cursor);
-        await recordUsage("record.list", context, id);
         writeJson(response, 200, page);
         return;
       }
       if (request.method === "GET" && recordId) {
+        await admitUsage("record.read", context, id);
         const record = await options.service.get(context, identityId, recordId);
-        await recordUsage("record.read", context, id);
         await audit({ event: "record.read", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId, requestId: id, timestamp: new Date().toISOString() });
         writeJson(response, 200, record);
         return;
       }
       if (request.method === "PUT" && recordId) {
         const input = await readJson(request) as CreateIdentityRecordInput;
-        const record = await options.service.update(context, identityId, recordId, input, expectedVersion(request));
-        await recordUsage("record.update", context, id);
+        const version = expectedVersion(request);
+        await admitUsage("record.update", context, id);
+        const record = await options.service.update(context, identityId, recordId, input, version);
         await audit({ event: "record.updated", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId, requestId: id, timestamp: new Date().toISOString() });
         response.setHeader("etag", `"${record.version}"`);
         writeJson(response, 200, record);
         return;
       }
       if (request.method === "DELETE" && recordId) {
-        await options.service.delete(context, identityId, recordId, expectedVersion(request));
-        await recordUsage("record.delete", context, id);
+        const version = expectedVersion(request);
+        await admitUsage("record.delete", context, id);
+        await options.service.delete(context, identityId, recordId, version);
         await audit({ event: "record.deleted", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId, requestId: id, timestamp: new Date().toISOString() });
         response.writeHead(204, { "cache-control": "no-store" });
         response.end();
@@ -198,7 +191,7 @@ export function createMisApiServer(options: {
         await audit({ event: "request.denied", ...(context ? { tenantId: context.tenantId, subjectId: context.subjectId } : {}), requestId: id, timestamp: new Date().toISOString() }).catch(() => undefined);
       }
       writeJson(response, status, {
-        error: status === 500 ? "internal_error" : status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status === 409 ? (error instanceof StorageQuotaExceededError ? "storage_quota_exceeded" : "version_conflict") : status === 413 ? "payload_too_large" : status === 429 ? "rate_limited" : status === 428 ? "precondition_required" : "invalid_request",
+        error: status === 500 ? "internal_error" : status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status === 409 ? (error instanceof StorageQuotaExceededError ? "storage_quota_exceeded" : "version_conflict") : status === 413 ? "payload_too_large" : status === 429 ? (error instanceof MonthlyRequestQuotaExceededError ? "monthly_request_quota_exceeded" : "rate_limited") : status === 409 && error instanceof DuplicateUsageEventError ? "request_already_admitted" : status === 428 ? "precondition_required" : "invalid_request",
         requestId: id,
       });
     }
