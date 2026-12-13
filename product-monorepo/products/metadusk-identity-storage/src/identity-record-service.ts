@@ -6,8 +6,8 @@ import type {
   IdentityRecordPage,
   IdentityRecordRepository,
   RecordIdempotencyWrite,
-  IdempotencyReplayUnavailableError,
 } from "./types.js";
+import { IdempotencyReplayUnavailableError } from "./types.js";
 import { assertOpaqueId, validateCreateRecordInput } from "./validation.js";
 import type { RecordActivityTracker } from "./record-activity.js";
 
@@ -166,18 +166,6 @@ export class IdentityRecordService {
       }
     }
 
-    if (idempotency) {
-      const prior = await this.repository.getIdempotencyResult?.({
-        tenantId, requestId: idempotency.requestId,
-        requestFingerprint: idempotency.requestFingerprint, operation: idempotency.operation,
-      });
-      if (prior) {
-        const replay = await this.repository.get({ tenantId, identityId: prior.identityId, recordId: prior.recordId });
-        if (!replay || replay.version !== prior.recordVersion) throw new IdempotencyReplayUnavailableError();
-        return replay;
-      }
-    }
-
     const current = await this.repository.get({ tenantId, identityId, recordId });
     if (!current) throw new RecordNotFoundError();
     if (current.version !== expectedVersion) throw new VersionConflictError();
@@ -215,6 +203,13 @@ export class IdentityRecordService {
     assertOpaqueId(recordId, "recordId");
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
       throw new Error("A valid expectedVersion is required.");
+    }
+    if (idempotency) {
+      const prior = await this.repository.getIdempotencyResult?.({
+        tenantId, requestId: idempotency.requestId,
+        requestFingerprint: idempotency.requestFingerprint, operation: idempotency.operation,
+      });
+      if (prior) return;
     }
     const current = await this.repository.get({ tenantId, identityId, recordId });
     if (!current) throw new RecordNotFoundError();
