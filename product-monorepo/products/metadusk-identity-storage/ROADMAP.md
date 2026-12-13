@@ -221,3 +221,18 @@ Implemented on the MIS branch:
 **Boundary:** this is a tested orchestration contract, not a concrete DynamoDB/S3 implementation. Durable lease storage, destination adapters, actual object references, transition audit events and scheduler remain outstanding. CI runs #82 and #83 passed for the source and validation fix. Run #84 is validating the new transition tests; final test verification is pending.
 
 Next: complete CI #84, then implement a durable lifecycle operation ledger and concrete repository adapters only after the Standard-IA table and S3 object layout are reviewed. No AWS resources have been created.
+
+
+### Durable lifecycle operation ledger (2026-12-13)
+
+Implemented on the current PR #6 branch:
+- Added `src/lifecycle-operation-ledger.ts`, a DynamoDB adapter using the existing MIS table and tenant partition.
+- Operation keys use `PK=TENANT#<tenant-id>` and `SK=LIFECYCLE#TRANSITION#<transition-id>`.
+- Ledger stores only identifiers, stage, attempt count, leases, timestamps, digest/destination metadata and bounded error codes; it never stores record payloads.
+- Operation creation is idempotent for the same immutable operation parameters and rejects transition-ID reuse with a different operation.
+- Conditional leases prevent concurrent workers and permit recovery after lease expiry.
+- Ordered, lease-guarded stages: REQUESTED → COPYING → DESTINATION_VERIFIED → SOURCE_COMMITTED → COMPLETED.
+- Release preserves the last completed stage for retry; completed operations cannot be claimed again.
+- Added `createLifecycleOperationLedger()` factory and ten tests for idempotency, key scoping, payload exclusion, conflicts, lease contention/recovery, stage ordering, ownership and completion.
+
+**Remaining integration:** the archival transition coordinator is not yet wired to advance the durable ledger alongside each copy/verify/commit/cleanup operation. That integration must define crash recovery across both state stores and ensure source cleanup cannot occur unless the ledger and source transition agree. Concrete warm/cold storage adapters and AWS integration qualification remain outstanding. No cloud resources were provisioned.
