@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
 import type { JsonValue } from "./types.js";
+import type {
+  LifecycleOperationInput,
+  LifecycleOperationStage,
+} from "./lifecycle-operation-ledger.js";
 
 export interface LifecycleRecord {
   readonly tenantId: string;
@@ -74,6 +78,46 @@ export type StorageTransitionResult =
   | { readonly status: "CONFLICT" }
   | { readonly status: "COMPLETED"; readonly digest: string; readonly destinationRef: string };
 
+export interface StorageTransitionProgress {
+  copyStarted(): Promise<void>;
+  destinationVerified(input: { readonly digest: string; readonly destinationRef: string }): Promise<void>;
+  sourceCommitted(): Promise<void>;
+  completed(): Promise<void>;
+}
+
+export interface LifecycleOperationLedgerPort {
+  create(input: LifecycleOperationInput): Promise<{
+    readonly stage: LifecycleOperationStage;
+    readonly digest?: string;
+    readonly destinationRef?: string;
+  }>;
+  claim(input: {
+    readonly tenantId: string;
+    readonly transitionId: string;
+    readonly leaseId: string;
+    readonly leaseSeconds: number;
+  }): Promise<{ readonly operation: {
+    readonly stage: LifecycleOperationStage;
+    readonly digest?: string;
+    readonly destinationRef?: string;
+  }; readonly leaseId: string } | null>;
+  advance(input: {
+    readonly tenantId: string;
+    readonly transitionId: string;
+    readonly leaseId: string;
+    readonly expectedStage: LifecycleOperationStage;
+    readonly nextStage: LifecycleOperationStage;
+    readonly digest?: string;
+    readonly destinationRef?: string;
+  }): Promise<{ readonly stage: LifecycleOperationStage; readonly digest?: string; readonly destinationRef?: string }>;
+  release(input: {
+    readonly tenantId: string;
+    readonly transitionId: string;
+    readonly leaseId: string;
+    readonly lastErrorCode?: string;
+  }): Promise<void>;
+}
+
 function stableJson(value: JsonValue): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return "[" + value.map((item) => stableJson(item)).join(",") + "]";
@@ -95,12 +139,13 @@ export function lifecycleRecordDigest(record: LifecycleRecord): string {
 
 /**
  * Coordinates copy → verify → conditional source transition → source cleanup.
- * Repository implementations must make destination writes idempotent by
- * transitionId and enforce lease/version conditions on source mutations.
+ * The optional progress port lets the durable operation ledger checkpoint
+ * each irreversible boundary. Destination adapters must be idempotent by ID.
  */
 export async function executeStorageTransition(
   repository: StorageTransitionRepository,
   input: StorageTransitionInput,
+  progress?: StorageTransitionProgress,
 ): Promise<StorageTransitionResult> {
   for (const [name, value] of Object.entries({
     transitionId: input.transitionId,
@@ -146,21 +191,27 @@ export async function executeStorageTransition(
       }
       destinationRef = source.destinationRef;
     } else {
+      await progress?.copyStarted();
       await repository.writeDestination({
         transitionId: input.transitionId,
         destination: input.destination,
         record: source.record,
         digest,
       });
-      const destination = await repository.readDestination({
-        transitionId: input.transitionId,
-        destination: input.destination,
-      });
-      if (!destination || destination.digest !== digest ||
-          lifecycleRecordDigest(destination.record) !== digest) {
-        throw new Error("Destination verification failed; source payload was retained.");
-      }
       destinationRef = input.destination + "/" + input.transitionId;
+    }
+
+    const destination = await repository.readDestination({
+      transitionId: input.transitionId,
+      destination: input.destination,
+    });
+    if (!destination || destination.digest !== digest ||
+        lifecycleRecordDigest(destination.record) !== digest) {
+      throw new Error("Destination verification failed; source payload was retained.");
+    }
+    await progress?.destinationVerified({ digest, destinationRef });
+
+    if (source.state !== "TRANSITIONED") {
       const committed = await repository.markSourceTransitioned({
         transitionId: input.transitionId,
         leaseId: lease.leaseId,
@@ -170,14 +221,107 @@ export async function executeStorageTransition(
       });
       if (committed !== "COMMITTED") return { status: "CONFLICT" };
     }
+    await progress?.sourceCommitted();
 
     await repository.deleteSourcePayload({
       transitionId: input.transitionId,
       leaseId: lease.leaseId,
       expectedVersion: input.expectedVersion,
     });
+    await progress?.completed();
     return { status: "COMPLETED", digest, destinationRef };
   } finally {
     await repository.releaseLease({ transitionId: input.transitionId, leaseId: lease.leaseId });
+  }
+}
+
+/**
+ * Durable wrapper: records immutable operation intent, claims a persisted
+ * lease, and checkpoints every copy/verify/commit/cleanup boundary. A crash
+ * leaves the last durable stage available for a later worker to resume.
+ */
+export async function executeDurableStorageTransition(
+  repository: StorageTransitionRepository,
+  ledger: LifecycleOperationLedgerPort,
+  input: StorageTransitionInput & { readonly leaseId: string; readonly leaseSeconds?: number },
+): Promise<StorageTransitionResult> {
+  const operationInput: LifecycleOperationInput = {
+    tenantId: input.tenantId,
+    transitionId: input.transitionId,
+    identityId: input.identityId,
+    recordId: input.recordId,
+    expectedVersion: input.expectedVersion,
+    destination: input.destination,
+  };
+  const existing = await ledger.create(operationInput);
+  if (existing.stage === "COMPLETED") {
+    if (!existing.digest || !existing.destinationRef) return { status: "CONFLICT" };
+    return { status: "COMPLETED", digest: existing.digest, destinationRef: existing.destinationRef };
+  }
+
+  const claim = await ledger.claim({
+    tenantId: input.tenantId,
+    transitionId: input.transitionId,
+    leaseId: input.leaseId,
+    leaseSeconds: input.leaseSeconds ?? 120,
+  });
+  if (!claim) return { status: "BUSY" };
+
+  let stage = claim.operation.stage;
+  let lastErrorCode: string | undefined;
+  const advanceTo = async (
+    target: LifecycleOperationStage,
+    metadata?: { readonly digest?: string; readonly destinationRef?: string },
+  ) => {
+    const order: LifecycleOperationStage[] = [
+      "REQUESTED", "COPYING", "DESTINATION_VERIFIED", "SOURCE_COMMITTED", "COMPLETED",
+    ];
+    const targetIndex = order.indexOf(target);
+    while (order.indexOf(stage) < targetIndex) {
+      const nextStage = order[order.indexOf(stage) + 1];
+      const result = await ledger.advance({
+        tenantId: input.tenantId,
+        transitionId: input.transitionId,
+        leaseId: claim.leaseId,
+        expectedStage: stage,
+        nextStage,
+        ...(nextStage === "DESTINATION_VERIFIED" ? metadata : {}),
+      });
+      stage = result.stage;
+    }
+  };
+
+  try {
+    if (stage === "COMPLETED") {
+      if (!claim.operation.digest || !claim.operation.destinationRef) return { status: "CONFLICT" };
+      return {
+        status: "COMPLETED",
+        digest: claim.operation.digest,
+        destinationRef: claim.operation.destinationRef,
+      };
+    }
+    const progress: StorageTransitionProgress = {
+      copyStarted: async () => advanceTo("COPYING"),
+      destinationVerified: async ({ digest, destinationRef }) =>
+        advanceTo("DESTINATION_VERIFIED", { digest, destinationRef }),
+      sourceCommitted: async () => advanceTo("SOURCE_COMMITTED"),
+      completed: async () => advanceTo("COMPLETED"),
+    };
+    const result = await executeStorageTransition(repository, input, progress);
+    if (result.status === "CONFLICT") lastErrorCode = "SOURCE_VERSION_OR_COMMIT_CONFLICT";
+    if (result.status === "BUSY") lastErrorCode = "SOURCE_TRANSITION_BUSY";
+    return result;
+  } catch (error) {
+    lastErrorCode = error instanceof Error && error.name === "LifecycleOperationConflictError"
+      ? "LEDGER_CONFLICT"
+      : "LIFECYCLE_STEP_FAILED";
+    throw error;
+  } finally {
+    await ledger.release({
+      tenantId: input.tenantId,
+      transitionId: input.transitionId,
+      leaseId: claim.leaseId,
+      ...(lastErrorCode === undefined ? {} : { lastErrorCode }),
+    });
   }
 }
