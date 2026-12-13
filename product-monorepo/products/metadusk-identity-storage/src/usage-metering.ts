@@ -96,19 +96,7 @@ export class DynamoDbUsageRepository implements UsageRepository {
               ExpressionAttributeValues: { ":one": 1 },
             },
           },
-          {
-            Update: {
-              TableName: this.tableName,
-              Key: { PK: tenantPk, SK: "USAGE#STORAGE" },
-              UpdateExpression: "ADD storageBytes :delta",
-              ConditionExpression: event.storageDeltaBytes < 0
-                ? "storageBytes >= :minimum"
-                : "attribute_not_exists(storageBytes) OR storageBytes <= :maximumBefore",
-              ExpressionAttributeValues: event.storageDeltaBytes < 0
-                ? { ":delta": event.storageDeltaBytes, ":minimum": Math.abs(event.storageDeltaBytes) }
-                : { ":delta": event.storageDeltaBytes, ":maximumBefore": Number.MAX_SAFE_INTEGER },
-            },
-          },
+
         ],
       }));
     } catch (error) {
