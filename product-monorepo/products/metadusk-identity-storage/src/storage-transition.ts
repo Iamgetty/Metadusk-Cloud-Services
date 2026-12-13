@@ -102,8 +102,14 @@ export async function executeStorageTransition(
   repository: StorageTransitionRepository,
   input: StorageTransitionInput,
 ): Promise<StorageTransitionResult> {
-  for (const [name, value] of Object.entries(input)) {
-    if (typeof value !== "string" || !value.trim()) throw new Error(name + " is required.");
+  for (const [name, value] of Object.entries({
+    transitionId: input.transitionId,
+    destination: input.destination,
+    tenantId: input.tenantId,
+    identityId: input.identityId,
+    recordId: input.recordId,
+  })) {
+    if (!value.trim()) throw new Error(name + " is required.");
   }
   if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) {
     throw new Error("expectedVersion must be a positive integer.");
