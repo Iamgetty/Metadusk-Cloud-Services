@@ -11,6 +11,9 @@ import { DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbIdentityRecordRepository } from "../src/dynamodb-identity-record-repository.js";
 import { DynamoDbUsageRepository, IdempotencyConflictError } from "../src/usage-metering.js";
 import { DynamoDbWarmStorageMover } from "../src/dynamodb-warm-storage.js";
+import { DynamoDbArchiveManifestRepository } from "../src/storage-archive-manifest.js";
+import { DynamoDbArchivedRecordRepository } from "../src/dynamodb-archived-record.js";
+import { lifecycleRecordDigest, type LifecycleRecord } from "../src/storage-transition.js";
 import type { IdentityRecord } from "../src/types.js";
 
 const endpoint = process.env.MIS_DYNAMODB_LOCAL_ENDPOINT;
@@ -121,5 +124,59 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
   }), "MOVED");
   await tieredRecords.delete({ tenantId, identityId, recordId, expectedVersion: 3 });
   assert.equal(await tieredRecords.get({ tenantId, identityId, recordId }), null);
+
   assert.equal((await usage.get(tenantId, "2026-12")).storageBytes, 0);
+
+  const coldIdentityId = "identity_0002";
+  const coldRecordId = "record_0002";
+  const coldTransitionId = "archive_transition_local_01";
+  const coldRecord: LifecycleRecord = {
+    tenantId, identityId: coldIdentityId, recordId: coldRecordId,
+    version: 5, schemaVersion: 1, data: { displayName: "Cold archived payload" },
+  };
+  const coldDigest = lifecycleRecordDigest(coldRecord);
+  const coldArchiveRef = `mis/v1/${"a".repeat(32)}/${"b".repeat(32)}/${"c".repeat(32)}/${"d".repeat(32)}.json`;
+  const coldPointer = {
+    PK: `TENANT#${tenantId}#IDENTITY#${coldIdentityId}`,
+    SK: `RECORD#${coldRecordId}`,
+    entityType: "IDENTITY_RECORD", tenantId, identityId: coldIdentityId,
+    recordId: coldRecordId, recordType: "CONTACT_PROFILE",
+    version: 5, schemaVersion: 1, storageState: "ARCHIVED",
+    archiveRef: coldArchiveRef, archiveDigest: coldDigest,
+    archiveTransitionId: coldTransitionId,
+    archiveStorageClass: "S3_GLACIER_INSTANT_RETRIEVAL",
+  };
+  await document.send(new PutCommand({ TableName: hotTable, Item: coldPointer }));
+  await document.send(new PutCommand({
+    TableName: hotTable,
+    Item: {
+      PK: `TENANT#${tenantId}`,
+      SK: `LIFECYCLE_ARCHIVE#IDENTITY#${coldIdentityId}#RECORD#${coldRecordId}`,
+      entityType: "MIS_ARCHIVE_MANIFEST", tenantId, identityId: coldIdentityId,
+      recordId: coldRecordId, recordVersion: 5, archiveRef: coldArchiveRef,
+      transitionId: coldTransitionId, digest: coldDigest,
+      storageClass: "S3_GLACIER_INSTANT_RETRIEVAL", state: "ARCHIVED",
+    },
+  }));
+  const archived = new DynamoDbArchivedRecordRepository(
+    document,
+    hotTable,
+    new DynamoDbArchiveManifestRepository(document, hotTable),
+    { async readArchiveRecord() { return coldRecord; } } as never,
+  );
+  assert.deepEqual(await archived.readRecord(coldPointer), coldRecord);
+  assert.equal(await archived.rehydrate(coldPointer), "REHYDRATED");
+  const hotColdRecord = await document.send(new GetCommand({
+    TableName: hotTable,
+    Key: { PK: coldPointer.PK, SK: coldPointer.SK },
+    ConsistentRead: true,
+  }));
+  assert.equal(hotColdRecord.Item?.storageState, "HOT");
+  assert.deepEqual(hotColdRecord.Item?.data, coldRecord.data);
+  const rehydratedManifest = await document.send(new GetCommand({
+    TableName: hotTable,
+    Key: { PK: `TENANT#${tenantId}`, SK: `LIFECYCLE_ARCHIVE#IDENTITY#${coldIdentityId}#RECORD#${coldRecordId}` },
+    ConsistentRead: true,
+  }));
+  assert.equal(rehydratedManifest.Item?.state, "REHYDRATED");
 });
