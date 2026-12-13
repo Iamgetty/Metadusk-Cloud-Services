@@ -191,7 +191,7 @@ export function createMisApiServer(options: {
         await audit({ event: "request.denied", ...(context ? { tenantId: context.tenantId, subjectId: context.subjectId } : {}), requestId: id, timestamp: new Date().toISOString() }).catch(() => undefined);
       }
       writeJson(response, status, {
-        error: status === 500 ? "internal_error" : status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status === 409 ? (error instanceof StorageQuotaExceededError ? "storage_quota_exceeded" : "version_conflict") : status === 413 ? "payload_too_large" : status === 429 ? (error instanceof MonthlyRequestQuotaExceededError ? "monthly_request_quota_exceeded" : "rate_limited") : status === 409 && error instanceof DuplicateUsageEventError ? "request_already_admitted" : status === 428 ? "precondition_required" : "invalid_request",
+        error: status === 500 ? "internal_error" : status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status === 409 ? (error instanceof StorageQuotaExceededError ? "storage_quota_exceeded" : error instanceof DuplicateUsageEventError ? "request_already_admitted" : error instanceof IdempotencyConflictError ? "idempotency_conflict" : "version_conflict") : status === 413 ? "payload_too_large" : status === 429 ? (error instanceof MonthlyRequestQuotaExceededError ? "monthly_request_quota_exceeded" : "rate_limited") : status === 428 ? "precondition_required" : "invalid_request",
         requestId: id,
       });
     }
