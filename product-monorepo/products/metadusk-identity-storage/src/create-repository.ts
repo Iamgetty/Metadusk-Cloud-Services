@@ -12,6 +12,7 @@ import { DynamoDbLifecyclePolicyControlPlane } from "./lifecycle-policy-control-
 import { DynamoDbStorageRestoreLedger } from "./storage-restore-ledger.js";
 import { DynamoDbArchiveManifestRepository } from "./storage-archive-manifest.js";
 import { StorageRestoreService } from "./storage-restore-service.js";
+import { StorageRestoreWorker } from "./storage-restore-worker.js";
 import { S3GlacierArchiveObjectStore } from "./s3-glacier-archive-store.js";
 import { DynamoDbStorageTransitionRepository } from "./dynamodb-storage-transition.js";
 import { DynamoDbStorageLifecycleInventory, type LifecyclePolicyMetadataResolver } from "./storage-lifecycle-inventory.js";
@@ -129,4 +130,15 @@ export function createS3GlacierArchiveObjectStore() {
 export function createStorageTransitionRepository() {
   const archive = createS3GlacierArchiveObjectStore();
   return new DynamoDbStorageTransitionRepository(createDocumentClient(), requiredTableName(), archive);
+}
+
+
+/** Creates the standalone Glacier restore worker; it is never started by the API server. */
+export function createStorageRestoreWorker() {
+  const client = createDocumentClient();
+  const tableName = requiredTableName();
+  const archive = createS3GlacierArchiveObjectStore();
+  const ledger = new DynamoDbStorageRestoreLedger(client, tableName);
+  const manifests = new DynamoDbArchiveManifestRepository(client, tableName);
+  return new StorageRestoreWorker(ledger, archive, manifests);
 }
