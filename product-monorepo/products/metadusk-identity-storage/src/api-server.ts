@@ -6,7 +6,7 @@ import { IdentityRecordService, RecordNotFoundError, VersionConflictError } from
 import { StorageQuotaExceededError } from "./dynamodb-identity-record-repository.js";
 import { InvalidRecordError } from "./validation.js";
 import type { CreateIdentityRecordInput } from "./types.js";
-import { createIdentityRecordRepository, createUsageRepository } from "./create-repository.js";
+import { createIdentityRecordRepository, createRecordActivityTracker, createUsageRepository } from "./create-repository.js";
 import { DuplicateUsageEventError, IdempotencyConflictError, MonthlyRequestQuotaExceededError, TenantNotActiveForUsageError, UsageMeteringService, type MeteredOperation } from "./usage-metering.js";
 import type { AuthenticatedTenantContext } from "./types.js";
 
@@ -202,7 +202,7 @@ export function createMisApiServer(options: {
 
 if (process.env.MIS_API_AUTOSTART === "true") {
   const port = Number(process.env.PORT ?? 8080);
-  const service = new IdentityRecordService(createIdentityRecordRepository());
+  const service = new IdentityRecordService(createIdentityRecordRepository(), undefined, undefined, createRecordActivityTracker());
   const usage = new UsageMeteringService(createUsageRepository());
   const server = createMisApiServer({ service, verifyToken: createJwtVerifier(), usage });
   server.listen(port, "0.0.0.0", () => {
