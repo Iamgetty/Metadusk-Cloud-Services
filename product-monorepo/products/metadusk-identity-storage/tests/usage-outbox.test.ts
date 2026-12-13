@@ -12,7 +12,7 @@ import {
 const tenantId = `tnt_${"b".repeat(32)}`;
 const event = (eventId = "event_000000001"): PendingUsageEvent => ({
   eventId, tenantId, operation: "record.create", occurredAt: "2026-12-13T00:00:00.000Z",
-  storageDeltaBytes: 0, month: "2026-12", deliveryStatus: "PENDING", admittedAt: "2026-12-13T00:00:00.000Z",
+  storageDeltaBytes: 0, requestFingerprint: "a".repeat(64), month: "2026-12", deliveryStatus: "PENDING", admittedAt: "2026-12-13T00:00:00.000Z",
 });
 
 test("queries only the tenant usage-event partition and paginates until it finds pending events", async () => {
@@ -102,7 +102,11 @@ test("runner delivers and marks events delivered", async () => {
   const repository = new MemoryOutbox();
   repository.items.set(event().eventId, event());
   const delivered: string[] = [];
-  const runner = new UsageOutboxRunner(repository, { async deliver(value) { delivered.push(value.eventId); } }, {
+  const runner = new UsageOutboxRunner(repository, { async deliver(value) {
+    delivered.push(value.eventId);
+    assert.equal("requestFingerprint" in value, false);
+    assert.equal("attempts" in value, false);
+  } }, {
     now: () => new Date("2026-12-13T00:00:00.000Z"),
     createLeaseId: () => "lease_000000001",
   });
