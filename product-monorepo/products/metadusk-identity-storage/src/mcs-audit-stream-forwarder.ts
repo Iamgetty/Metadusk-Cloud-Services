@@ -36,6 +36,10 @@ export interface McsAuditDelivery {
   readonly retentionDays?: number;
   readonly storageLimitBytes?: number | null;
   readonly monthlyRequestLimit?: number | null;
+  readonly month?: string;
+  readonly previousCount?: number;
+  readonly reconciledCount?: number;
+  readonly drift?: number;
 }
 
 export interface McsAuditSink {
@@ -65,12 +69,10 @@ function isAuditImage(image: Readonly<Record<string, DynamoStreamAttribute>>): b
   const sortKey = stringValue(image, "SK");
   if (!entityType || !sortKey) return false;
   if (sortKey.startsWith("AUDIT#")) {
-    return entityType === "MIS_TENANT_AUDIT" ||
-      entityType === "MIS_ORGANISATION_REVIEW_AUDIT" ||
-      entityType === "MIS_LIFECYCLE_POLICY_AUDIT" ||
-      entityType === "MIS_USAGE_RECONCILIATION_AUDIT" ||
-      entityType === "MIS_STORAGE_RECONCILIATION_AUDIT";
+    return entityType === "MIS_TENANT_AUDIT" || entityType === "MIS_ORGANISATION_REVIEW_AUDIT";
   }
+  if (sortKey.startsWith("LIFECYCLE_POLICY_AUDIT#")) return entityType === "MIS_LIFECYCLE_POLICY_AUDIT";
+  if (sortKey.startsWith("USAGE_RECONCILIATION#")) return entityType === "MIS_USAGE_RECONCILIATION";
   return entityType === "MIS_USAGE_DEAD_LETTER_REPLAY" && sortKey.startsWith("USAGE_DEAD_LETTER_REPLAY#");
 }
 
@@ -87,6 +89,7 @@ export function projectMcsAuditRecord(record: MisDynamoStreamRecord): McsAuditDe
 
   const storageLimitBytes = nullableNumberValue(image, "storageLimitBytes");
   const monthlyRequestLimit = nullableNumberValue(image, "monthlyRequestLimit");
+  const version = numberValue(image, "version") ?? numberValue(image, "policyVersion");
   return {
     eventId: record.eventID,
     source: "metadusk-identity-storage",
@@ -94,10 +97,13 @@ export function projectMcsAuditRecord(record: MisDynamoStreamRecord): McsAuditDe
     entityType,
     partitionKey,
     sortKey,
-    ...(numberValue(image, "version") !== undefined ? { version: numberValue(image, "version") } : {}),
-    ...(stringValue(image, "action") ? { action: stringValue(image, "action") } : {}),
-    ...(stringValue(image, "actorId") ? { actorId: stringValue(image, "actorId") } : {}),
-    ...(stringValue(image, "occurredAt") ? { occurredAt: stringValue(image, "occurredAt") } : {}),
+    ...(version !== undefined ? { version } : {}),
+    ...(stringValue(image, "action") ? { action: stringValue(image, "action") } :
+      entityType === "MIS_USAGE_RECONCILIATION" ? { action: "USAGE_RECONCILIATION_APPLIED" } : {}),
+    ...(stringValue(image, "actorId") ? { actorId: stringValue(image, "actorId") } :
+      stringValue(image, "appliedBy") ? { actorId: stringValue(image, "appliedBy") } : {}),
+    ...(stringValue(image, "occurredAt") ? { occurredAt: stringValue(image, "occurredAt") } :
+      stringValue(image, "appliedAt") ? { occurredAt: stringValue(image, "appliedAt") } : {}),
     ...(stringValue(image, "tenantId") ? { tenantId: stringValue(image, "tenantId") } : {}),
     ...(stringValue(image, "reviewCaseId") ? { reviewCaseId: stringValue(image, "reviewCaseId") } : {}),
     ...(stringValue(image, "status") ? { status: stringValue(image, "status") } : {}),
@@ -105,6 +111,10 @@ export function projectMcsAuditRecord(record: MisDynamoStreamRecord): McsAuditDe
     ...(numberValue(image, "retentionDays") !== undefined ? { retentionDays: numberValue(image, "retentionDays") } : {}),
     ...(storageLimitBytes !== undefined ? { storageLimitBytes } : {}),
     ...(monthlyRequestLimit !== undefined ? { monthlyRequestLimit } : {}),
+    ...(stringValue(image, "month") ? { month: stringValue(image, "month") } : {}),
+    ...(numberValue(image, "previousCount") !== undefined ? { previousCount: numberValue(image, "previousCount") } : {}),
+    ...(numberValue(image, "reconciledCount") !== undefined ? { reconciledCount: numberValue(image, "reconciledCount") } : {}),
+    ...(numberValue(image, "drift") !== undefined ? { drift: numberValue(image, "drift") } : {}),
   };
 }
 
