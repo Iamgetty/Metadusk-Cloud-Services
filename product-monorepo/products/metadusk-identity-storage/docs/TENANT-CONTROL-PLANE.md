@@ -16,7 +16,7 @@ Tenant metadata is stored in the existing `mis-identity-records` table using a s
 
 Identity record partitions remain `TENANT#<tenant-id>#IDENTITY#<identity-id>`; the namespaces do not overlap. This implementation adds no table, index or AWS resource.
 
-Stored metadata is limited to opaque tenant ID, display name, selected AWS region, retention policy days, lifecycle status, version, timestamps and opaque operator IDs. It does not contain credentials, identity documents or end-user identity records.
+Stored metadata includes opaque tenant ID, display name, selected AWS region, retention policy days, storage-byte limit, monthly admitted-request limit, lifecycle status, version, timestamps and opaque operator IDs. A null monthly request limit means unlimited admission. Limits are assigned only by MCS and are never accepted from customer record API requests. Metadata does not contain credentials, identity documents or end-user identity records.
 
 ## Lifecycle
 - `PROVISIONING` → `ACTIVE` or `DELETION_PENDING`
