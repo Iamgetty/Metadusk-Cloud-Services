@@ -2,7 +2,7 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { S3Client } from "@aws-sdk/client-s3";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbIdentityRecordRepository } from "./dynamodb-identity-record-repository.js";
-import { DynamoDbTenantMetadataRepository } from "./tenant-control-plane.js";
+import { DynamoDbTenantMetadataRepository, TenantControlPlaneService } from "./tenant-control-plane.js";
 import { DynamoDbUsageRepository } from "./usage-metering.js";
 import { DynamoDbUsageOutboxRepository } from "./usage-outbox.js";
 import { DynamoDbLifecycleOperationLedger } from "./lifecycle-operation-ledger.js";
@@ -141,4 +141,10 @@ export function createStorageRestoreWorker() {
   const ledger = new DynamoDbStorageRestoreLedger(client, tableName);
   const manifests = new DynamoDbArchiveManifestRepository(client, tableName);
   return new StorageRestoreWorker(ledger, archive, manifests);
+}
+
+
+/** Creates the MCS tenant-management domain service; expose only on the private control-plane listener. */
+export function createTenantControlPlaneService() {
+  return new TenantControlPlaneService(new DynamoDbTenantMetadataRepository(createDocumentClient(), requiredTableName()));
 }
