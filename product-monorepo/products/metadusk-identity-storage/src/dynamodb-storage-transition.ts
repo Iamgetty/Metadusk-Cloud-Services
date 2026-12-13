@@ -239,8 +239,11 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
     readonly transitionId: string;
     readonly leaseId: string;
     readonly expectedVersion: number;
-  }): Promise<void> {
-    throw new ArchivePayloadCleanupBlockedError();
+  }): Promise<"RETAINED"> {
+    // Archive copy and manifest are committed, but the customer read path still
+    // depends on the hot payload. Report deferred cleanup without failing the
+    // already-safe archive transition or pretending the source was deleted.
+    return "RETAINED";
   }
 
   async releaseLease(input: { readonly transitionId: string; readonly leaseId: string }): Promise<void> {
