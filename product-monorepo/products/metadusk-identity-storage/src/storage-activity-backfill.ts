@@ -156,6 +156,10 @@ export class StorageActivityBackfillService {
     let markersWritten = 0;
     if (input.mode === "APPLY") {
       for (const activity of writes) {
+        const currentStatus = await this.tenantStatusReader.getTenantStatus(input.tenantId);
+        if (currentStatus !== "SUSPENDED") {
+          throw new Error("Tenant resumed during activity baseline backfill; retry only after suspension.");
+        }
         await this.activityTracker.recordActivity(activity);
         markersWritten += 1;
       }
