@@ -7,7 +7,7 @@ import {
   DynamoDBClient,
   waitUntilTableExists,
 } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbIdentityRecordRepository } from "../src/dynamodb-identity-record-repository.js";
 import { DynamoDbUsageRepository, IdempotencyConflictError } from "../src/usage-metering.js";
 import { DynamoDbWarmStorageMover } from "../src/dynamodb-warm-storage.js";
