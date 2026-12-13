@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   DeleteCommand,
   GetCommand,
@@ -9,6 +10,7 @@ import type { S3GlacierArchiveObjectStore } from "./s3-glacier-archive-store.js"
 import type {
   LifecycleRecord,
   LifecycleSourceSnapshot,
+  StorageArchiveDestination,
   StorageTransitionRepository,
 } from "./storage-transition.js";
 
@@ -69,8 +71,10 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
     readonly recordId: string;
     readonly expectedVersion: number;
     readonly transitionId: string;
+    readonly destination: StorageArchiveDestination;
   }): Promise<{ readonly leaseId: string } | null> {
-    const leaseId = input.transitionId + ":" + this.now().getTime().toString(36);
+    const leaseContext = Buffer.from(JSON.stringify({ tenantId: input.tenantId, identityId: input.identityId, recordId: input.recordId, transitionId: input.transitionId, expectedVersion: input.expectedVersion, destination: input.destination }), "utf8").toString("base64url");
+    const leaseId = leaseContext + "." + randomUUID();
     const now = Math.floor(this.now().getTime() / 1000);
     try {
       await this.client.send(new UpdateCommand({
@@ -261,12 +265,32 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
     readonly identityId: string;
     readonly recordId: string;
     readonly transitionId: string;
-    readonly destination: string;
+    readonly expectedVersion: number;
+    readonly destination: StorageArchiveDestination;
   } | null> {
-    // Lease keys are deterministic from the operation's source identity, so
-    // callers must pass the tenant/identity/record in the worker's trusted job.
-    // This helper is replaced by the lease-context index below at construction.
-    void leaseId;
-    return null;
+    const encoded = leaseId.split(".", 1)[0];
+    if (!encoded || leaseId.length > 2048) return null;
+    let context: {
+      tenantId: string; identityId: string; recordId: string;
+      transitionId: string; expectedVersion: number; destination: StorageArchiveDestination;
+    };
+    try {
+      context = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as typeof context;
+    } catch {
+      return null;
+    }
+    if (!context.tenantId || !context.identityId || !context.recordId ||
+        !context.transitionId || !Number.isSafeInteger(context.expectedVersion) ||
+        !["S3_GLACIER_INSTANT_RETRIEVAL", "S3_GLACIER_FLEXIBLE_RETRIEVAL", "S3_GLACIER_DEEP_ARCHIVE"].includes(context.destination)) return null;
+    const result = await this.client.send(new GetCommand({
+      TableName: this.tableName,
+      Key: { PK: recordPartition(context.tenantId, context.identityId), SK: leaseSort(context.recordId) },
+      ConsistentRead: true,
+    }));
+    const item = result.Item;
+    if (!item || item.leaseId !== leaseId || item.transitionId !== context.transitionId ||
+        item.expectedVersion !== context.expectedVersion ||
+        Number(item.leaseUntil) <= Math.floor(this.now().getTime() / 1000)) return null;
+    return context;
   }
 }
