@@ -247,3 +247,14 @@ Implemented on the current PR #6 branch:
 - Added four integration tests for ordered stage progression, verification failure recovery checkpoint, recovery from a source-committed state and competing-worker rejection.
 
 **Current boundary:** durable ledger and worker orchestration are implemented and tested, but actual DynamoDB source-record lease/transition operations and concrete Standard-IA/S3 Glacier adapters are still ports. No AWS resources or paid retrievals have been created.
+
+### Trusted per-record activity tracking (2026-12-13)
+
+- Renamed lifecycle inactivity input from `lastAccessedAt` to `lastActivityAt`, because both reads and writes must prevent premature archival.
+- Added `src/record-activity.ts` with a DynamoDB tracker storing a separate tenant-scoped `ACTIVITY#RECORD#<record-id>` item in the existing identity partition.
+- Activity timestamps are monotonic; delayed older requests cannot move the timestamp backwards.
+- Wired the tracker into production API service construction and record create/read/list/update operations. The tracker stores metadata only and does not mutate record versions or expose lifecycle metadata in API payloads.
+- Activity metadata failure is fail-closed when the tracker is configured. Existing records without a trusted marker remain ineligible for age-based archival until observed or independently reconciled by MCS.
+- Added tracker tests and service tests covering create/read/list/update activity capture, tenant isolation, payload exclusion and monotonic updates.
+
+**Remaining:** lifecycle inventory must join record items with activity markers and verify completeness; existing records need a verified baseline before they can be aged into warm/cold tiers. No AWS resources were created.
