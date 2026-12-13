@@ -18,7 +18,7 @@ The event and counter either both commit or neither commits. Concurrent requests
 
 The monthly limit is configured by MCS in tenant metadata as `monthlyRequestLimit`; null means unlimited. It is not customer-controlled. Existing tenant metadata without this attribute is treated as unlimited for compatibility until MCS explicitly assigns a limit. The month boundary is UTC and is derived from the admission timestamp.
 
-The persisted `PENDING` usage event is the durable outbox/ledger record. The monthly aggregate is updated in the same transaction, so the core quota count does not depend on a separate asynchronous worker. Downstream export, analytics or billing consumers are not implemented yet; they must consume pending events idempotently and must never increment the admission counter again.
+The persisted `PENDING` usage event is the durable outbox/ledger record. The monthly aggregate is updated in the same transaction, so the core quota count does not depend on a separate asynchronous worker. A leased at-least-once worker primitive is implemented in `src/usage-outbox.ts`. It queries each tenant's event partition, claims due events with conditional leases, increments delivery attempts, marks successful deliveries `DELIVERED`, and releases failed deliveries with bounded exponential retry delay. An expired `PROCESSING` lease can be reclaimed after a worker crash. The worker deliberately accepts an injected sink; no downstream analytics, billing, or export sink or scheduler is configured yet. Every sink MUST deduplicate by `eventId`, because a crash after sink acceptance but before the `DELIVERED` update can cause redelivery. The worker never increments the monthly admission counter.
 
 ## Usage keys
 
@@ -51,7 +51,7 @@ Safety requirements:
 - Monitor transaction cancellation, throttling, admission failures, aggregate drift and negative-storage invariant failures.
 - Reconcile the storage aggregate against record metadata periodically.
 - Do not create new DynamoDB tables or indexes for this stage; the existing table's primary key supports these records.
-- IAM requires `dynamodb:GetItem` and `dynamodb:TransactWriteItems` on the MIS table for request admission, in addition to the record API actions.
+- IAM requires `dynamodb:GetItem` and `dynamodb:TransactWriteItems` for request admission, plus `dynamodb:Query` and `dynamodb:UpdateItem` for the leased outbox worker, in addition to the record API actions. Scope permissions to the exact MIS table ARN.
 - The API currently returns `409 request_already_admitted` for a duplicate request ID rather than replaying the prior response.
-- A consumer for downstream delivery of pending events, retry/backoff policy, dead-letter handling and operational dashboards remain outstanding.
+- A concrete downstream sink, scheduler/tenant-inventory source, maximum-attempt/dead-letter policy, stuck-event alerting and operational dashboards remain outstanding. The current worker retries indefinitely with a one-second exponential base capped at one hour; MCS must define poison-event handling before production use.
 - Request admission is now a hard quota boundary; commercial billing, invoice generation and payment collection are not implemented or approved.
