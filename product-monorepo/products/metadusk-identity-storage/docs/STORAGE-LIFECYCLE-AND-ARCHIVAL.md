@@ -226,3 +226,21 @@ The MIS API now includes:
 - OpenAPI documents the request, response and state enums.
 
 The autostart API composes the restore service from the existing MIS table. Until the archive transition worker writes verified archive manifests, restore requests for records without a manifest return not-found. The API does not initiate S3 retrieval; the S3 RestoreObject worker and retrieval-cost disclosure remain future work.
+
+
+## S3 Glacier archive object adapter
+
+Implemented in `src/s3-glacier-archive-store.ts` and exposed through `createS3GlacierArchiveObjectStore()`:
+
+- Writes to an already-created private S3 bucket using the configured KMS key; it never creates buckets, keys or IAM resources.
+- Supports Glacier Instant Retrieval, Flexible Retrieval and Deep Archive storage classes.
+- Object keys are derived from SHA-256 hashes of tenant, identity, record and transition IDs; raw identifiers are not embedded in S3 paths.
+- Uses SSE-KMS, a tenant/identity/transition encryption context, S3 SHA-256 upload checksums and metadata containing the canonical record digest/version.
+- Conditional `If-None-Match: *` prevents a retry from overwriting an existing transition object. An existing object is accepted only when its metadata and checksum match.
+- Uses strongly consistent S3 object metadata/HeadObject checksum verification after upload. This avoids trying to GET a Flexible/Deep Archive object before restoration.
+- Provides restored-object read verification and `RestoreObject` request/status helpers. Restore defaults to Standard retrieval tier.
+- Archive references are opaque object keys and are not returned by the customer restore API.
+
+Required environment values are `MIS_ARCHIVE_BUCKET` and `MIS_ARCHIVE_KMS_KEY_ID`; see `.env.example`. MCS must approve bucket policy, KMS key policy, versioning, retention/Object Lock requirements, lifecycle rules, logging and least-privilege workload permissions before configuration.
+
+**Remaining:** concrete DynamoDB source/lease adapter, atomic archive-manifest creation during source transition, Glacier restore worker integration with the restore ledger, retrieval-cost estimation/disclosure, warm Standard-IA table adapter and infrastructure-as-code. No S3 bucket, KMS key, IAM policy or paid retrieval has been created.
