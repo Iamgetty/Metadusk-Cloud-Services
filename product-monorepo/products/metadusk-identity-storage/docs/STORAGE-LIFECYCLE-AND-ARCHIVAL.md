@@ -113,7 +113,7 @@ Automated tests cover tenant partitioning, payload exclusion, idempotent creatio
 Implemented on the MIS branch:
 - `src/record-activity.ts` writes a separate `MIS_RECORD_ACTIVITY` item in the same tenant/identity partition, with sort key `ACTIVITY#RECORD#<record-id>`.
 - Stores only tenant/identity/record identifiers and monotonic `lastActivityAt` metadata; no identity payload is duplicated.
-- Conditional timestamp updates prevent delayed older requests from moving the inactivity clock backwards.
+- Conditional millisecond-precision timestamp updates prevent delayed older requests (including requests within the same second) from moving the inactivity clock backwards.
 - `IdentityRecordService` records activity for create, read, list and update operations. The production API factory wires the tracker into the service.
 - Activity tracking is awaited when configured. If metadata cannot be recorded, the corresponding operation fails closed rather than allowing a successful read/write to go unobserved by the lifecycle system.
 - Added tests for tenant partitioning, payload exclusion, monotonic timestamps and service-level activity capture.
