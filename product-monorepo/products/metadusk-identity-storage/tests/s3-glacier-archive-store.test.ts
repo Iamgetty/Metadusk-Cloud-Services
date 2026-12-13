@@ -73,6 +73,8 @@ function fakeS3() {
           Body: { async transformToByteArray() { return existing.body; } },
           ChecksumSHA256: existing.checksum,
           Metadata: existing.metadata,
+          ServerSideEncryption: existing.serverSideEncryption,
+          SSEKMSKeyId: existing.kmsKeyId,
         };
       }
       if (name === "RestoreObjectCommand") {
