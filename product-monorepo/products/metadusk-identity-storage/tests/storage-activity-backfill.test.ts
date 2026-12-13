@@ -7,7 +7,7 @@ import {
   type VerifiedActivityBaseline,
 } from "../src/storage-activity-backfill.js";
 import type { StorageLifecycleCandidate } from "../src/storage-lifecycle.js";
-import type { RecordActivityInput, RecordActivityTracker } from "../src/record-activity.js";
+import type { RecordActivityInput, SuspendedTenantRecordActivityTracker } from "../src/record-activity.js";
 
 const tenantId = "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const identityIds = ["identity_0001"];
@@ -41,10 +41,14 @@ function harness(status = "SUSPENDED") {
     },
   };
   const statusReader: TenantLifecycleStatusReader = {
-    async getTenantStatus() { return status; },
+    async getTenantMetadata() { return { status, version: 1 }; },
   };
-  const tracker: RecordActivityTracker = {
+  const tracker: SuspendedTenantRecordActivityTracker = {
     async recordActivity(input) { writes.push(input); },
+    async recordActivityForSuspendedTenant(input, expectedTenantVersion) {
+      assert.equal(expectedTenantVersion, 1);
+      writes.push(input);
+    },
   };
   return {
     service: new StorageActivityBackfillService(
@@ -164,13 +168,14 @@ test("stops a backfill if the tenant resumes before a marker write", async () =>
   const writes: RecordActivityInput[] = [];
   const loader: LifecycleCandidateLoader = { async load() { return records; } };
   const statusReader: TenantLifecycleStatusReader = {
-    async getTenantStatus() {
+    async getTenantMetadata() {
       statusReads += 1;
-      return statusReads === 1 ? "SUSPENDED" : "ACTIVE";
+      return { status: statusReads === 1 ? "SUSPENDED" : "ACTIVE", version: 1 };
     },
   };
-  const tracker: RecordActivityTracker = {
+  const tracker: SuspendedTenantRecordActivityTracker = {
     async recordActivity(input) { writes.push(input); },
+    async recordActivityForSuspendedTenant(input) { writes.push(input); },
   };
   const service = new StorageActivityBackfillService(
     loader,
