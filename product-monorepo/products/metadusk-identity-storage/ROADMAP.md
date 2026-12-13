@@ -281,3 +281,15 @@ Implemented on the current PR #6 branch:
 - Activity ordering now uses millisecond precision (`lastActivityAtEpochMs`) so same-second delayed requests cannot move a record's inactivity clock backwards.
 - Lifecycle inventory validates that the ISO activity timestamp exactly matches its stored millisecond epoch; inconsistent metadata aborts candidate generation.
 - Added a negative test for timestamp/epoch mismatch.
+
+
+### Existing-record activity baseline backfill
+
+- Added `src/storage-activity-backfill.ts` and `createStorageActivityBackfillService()` for MCS-controlled activity baseline reconciliation.
+- Requires both a complete MCS-attested identity inventory and an independently verified activity baseline with exactly one entry per record.
+- Requires tenant SUSPENDED state; checks status before inventory and again before each write.
+- Supports DRY_RUN/APPLY, rejects missing/duplicate/unknown/future-dated baseline entries, and only writes missing markers or advances them when the verified baseline is newer.
+- Writes use the monotonic millisecond-precision activity tracker and are idempotent, so partial runs can be safely retried.
+- Added tests for dry-run, apply, tenant suspension, attestation, completeness, unknown records, invalid/future timestamps and duplicates.
+
+**Operational caveat:** MCS must keep the tenant suspended until the job completes and is reviewed. Tenant status and activity marker writes are not yet guarded by a single cross-item transaction; the operator workflow must prevent concurrent resume. No records are archived or deleted by this backfill.
