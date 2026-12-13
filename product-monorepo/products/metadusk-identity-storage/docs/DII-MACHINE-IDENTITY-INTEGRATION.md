@@ -64,6 +64,8 @@ Its tokens must have a dedicated audience and the `mcs.mis.tenants.manage` scope
 
 ## Required cross-division decisions
 
+The decision record and approval checklist are tracked in [ADR 0001 — Customer Machine Identity Issuer Ownership](adr/0001-customer-machine-identity-issuer-ownership.md). Its status is proposed/pending; it is not an approved issuer selection.
+
 Before integration, MCS/MIVC/MAS owners must approve:
 - Whether MAS is the sole issuer for Metadusk machine applications or whether DII may issue specific OAuth/OIDC tokens under a delegated MAS architecture.
 - Exact DII application/tenant-binding API or event contract and scope vocabulary.
