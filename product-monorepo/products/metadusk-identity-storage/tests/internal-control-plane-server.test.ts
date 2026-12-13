@@ -143,8 +143,21 @@ test("private MCS API submits lifecycle policy and enforces independent approval
     },
   } as unknown as DynamoDBDocumentClient;
   const lifecyclePolicies = new DynamoDbLifecyclePolicyControlPlane(client);
+  const tenantService = new TenantControlPlaneService(
+    new MemoryTenantRepository(),
+    () => new Date("2026-12-13T00:00:00.000Z"),
+    () => "a".repeat(32),
+  );
+  await tenantService.provision(
+    { actorId: "mcs_tenant_creator", scopes: ["mcs.mis.tenants.manage"] },
+    { displayName: "Lifecycle Policy Tenant", region: "eu-north-1", retentionDays: 365 },
+  );
+  await tenantService.transition(
+    { actorId: "mcs_tenant_approver", scopes: ["mcs.mis.tenants.manage", "mcs.mis.tenants.approve"] },
+    tenantId, "ACTIVE", 1,
+  );
   const server = createMisInternalControlPlaneServer({
-    tenants: new TenantControlPlaneService(new MemoryTenantRepository()),
+    tenants: tenantService,
     lifecyclePolicies,
     verifyMcsToken: async (token) => {
       if (token === "policy-manager") return {
