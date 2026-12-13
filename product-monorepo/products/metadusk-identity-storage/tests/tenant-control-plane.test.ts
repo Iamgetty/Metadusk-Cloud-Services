@@ -19,6 +19,7 @@ class MemoryTenantRepository implements TenantMetadataRepository {
   async get(tenantId: string): Promise<TenantMetadata | null> {
     return this.tenants.get(tenantId) ?? null;
   }
+  async listAudit() { return []; }
   async update(tenant: TenantMetadata, expectedVersion: number): Promise<void> {
     const current = this.tenants.get(tenant.tenantId);
     if (!current || current.version !== expectedVersion) throw new TenantConflictError();
