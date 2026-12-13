@@ -236,3 +236,14 @@ Implemented on the current PR #6 branch:
 - Added `createLifecycleOperationLedger()` factory and ten tests for idempotency, key scoping, payload exclusion, conflicts, lease contention/recovery, stage ordering, ownership and completion.
 
 **Remaining integration:** the archival transition coordinator is not yet wired to advance the durable ledger alongside each copy/verify/commit/cleanup operation. That integration must define crash recovery across both state stores and ensure source cleanup cannot occur unless the ledger and source transition agree. Concrete warm/cold storage adapters and AWS integration qualification remain outstanding. No cloud resources were provisioned.
+
+
+### Durable ledger integration with archival transition worker (2026-12-13)
+
+- Extended `executeStorageTransition()` with progress checkpoints at copy start, destination verification, source commit and source cleanup.
+- Added `executeDurableStorageTransition()` to create/reuse the immutable operation, claim the durable lease, coordinate the source repository lease and checkpoint the ledger through REQUESTED → COPYING → DESTINATION_VERIFIED → SOURCE_COMMITTED → COMPLETED.
+- Recovery path verifies an already-transitioned source's destination before retrying source cleanup; it does not blindly repeat a copy or source commit.
+- Destination verification failure leaves the durable checkpoint at COPYING and retains source payload.
+- Added four integration tests for ordered stage progression, verification failure recovery checkpoint, recovery from a source-committed state and competing-worker rejection.
+
+**Current boundary:** durable ledger and worker orchestration are implemented and tested, but actual DynamoDB source-record lease/transition operations and concrete Standard-IA/S3 Glacier adapters are still ports. No AWS resources or paid retrievals have been created.
