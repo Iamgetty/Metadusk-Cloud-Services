@@ -367,3 +367,15 @@ Implemented on the current PR #6 branch:
 - Updated OpenAPI with request/response schemas and restore state values.
 
 **Boundary:** requests return not-found until an archive transition writes a verified manifest. No S3 RestoreObject call, scheduler or paid retrieval is implemented yet.
+
+
+### S3 Glacier archive object adapter
+
+- Added `src/s3-glacier-archive-store.ts` and `@aws-sdk/client-s3` dependency.
+- Supports S3 Glacier Instant Retrieval, Flexible Retrieval and Deep Archive storage classes.
+- Uses hashed tenant/identity/record/transition object paths, SSE-KMS, tenant-aware KMS encryption context, SHA-256 payload/upload checksums and conditional create-only writes.
+- Verifies Glacier objects with HeadObject metadata/checksum rather than issuing premature GET requests; restored object reads validate tenant and record digest.
+- Adds RestoreObject request/status helpers and `createS3GlacierArchiveObjectStore()` factory using `MIS_ARCHIVE_BUCKET` and `MIS_ARCHIVE_KMS_KEY_ID`.
+- Updated `.env.example` and lifecycle architecture documentation. The adapter provisions nothing.
+
+**Remaining:** concrete DynamoDB source/lease adapter, atomic archive-manifest write, restore worker integration, retrieval-cost disclosure, warm Standard-IA adapter and reviewed IaC. No bucket, KMS key, IAM policy or paid retrieval created.
