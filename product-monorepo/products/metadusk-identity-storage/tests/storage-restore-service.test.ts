@@ -26,6 +26,8 @@ const manifest: ArchivedRecordManifest = {
   recordId: "record_0001",
   recordVersion: 4,
   archiveRef: "internal-opaque-archive-reference",
+  transitionId: "transition_00000001",
+  digest: "a".repeat(64),
   storageClass: "S3_GLACIER_FLEXIBLE_RETRIEVAL",
   state: "ARCHIVED",
 };
