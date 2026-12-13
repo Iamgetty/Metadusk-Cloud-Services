@@ -157,3 +157,27 @@ test("rejects duplicate baseline entries", async () => {
   }), /duplicate records/);
   assert.equal(h.writes.length, 0);
 });
+
+
+test("stops a backfill if the tenant resumes before a marker write", async () => {
+  let statusReads = 0;
+  const writes: RecordActivityInput[] = [];
+  const loader: LifecycleCandidateLoader = { async load() { return records; } };
+  const statusReader: TenantLifecycleStatusReader = {
+    async getTenantStatus() {
+      statusReads += 1;
+      return statusReads === 1 ? "SUSPENDED" : "ACTIVE";
+    },
+  };
+  const tracker: RecordActivityTracker = {
+    async recordActivity(input) { writes.push(input); },
+  };
+  const service = new StorageActivityBackfillService(
+    loader,
+    statusReader,
+    tracker,
+    () => new Date("2026-12-13T00:00:00.000Z"),
+  );
+  await assert.rejects(service.run({ ...baseInput, mode: "APPLY" }), /resumed during activity baseline backfill/);
+  assert.equal(writes.length, 0);
+});
