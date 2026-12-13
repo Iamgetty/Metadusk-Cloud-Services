@@ -3,13 +3,16 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { createMisApiServer } from "../src/api-server.js";
+import { RecordTransitionInProgressError } from "../src/dynamodb-identity-record-repository.js";
 import { IdentityRecordService } from "../src/identity-record-service.js";
 import type { IdentityRecord, IdentityRecordRepository, PutRecordCommand } from "../src/types.js";
 
 class TestRepository implements IdentityRecordRepository {
+  constructor(private readonly blockUpdatesDuringTransition = false) {}
   private records = new Map<string, IdentityRecord>();
   private key(t: string, i: string, r: string) { return [t, i, r].join(":"); }
   async put(command: PutRecordCommand) {
+    if (this.blockUpdatesDuringTransition && command.expectedVersion !== undefined) throw new RecordTransitionInProgressError();
     const key = this.key(command.tenantId, command.identityId, command.record.recordId);
     const current = this.records.get(key);
     if (command.expectedVersion !== undefined && current?.version !== command.expectedVersion) {
@@ -227,4 +230,35 @@ test("restore API requires read scope and validates restore duration", async (t)
     body: JSON.stringify({ restoreDays: 31 }),
   });
   assert.equal(invalid.status, 400);
+});
+
+
+test("HTTP API returns a stable conflict when a record is locked for archival transition", async (t) => {
+  const repository = new TestRepository(true);
+  const server = createMisApiServer({
+    service: new IdentityRecordService(repository),
+    verifyToken: async () => ({
+      sub: "client_app_01",
+      tenant_id: "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      scope: "mis.records.read mis.records.write",
+    }),
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address() as AddressInfo;
+  const base = `http://127.0.0.1:${address.port}`;
+  const created = await fetch(`${base}/v1/identities/identity_0001/records`, {
+    method: "POST",
+    headers: { authorization: "Bearer valid", "content-type": "application/json" },
+    body: JSON.stringify({ recordType: "CONTACT_PROFILE", schemaVersion: 1, data: { displayName: "Example" } }),
+  });
+  const record = await created.json() as IdentityRecord;
+  const updated = await fetch(`${base}/v1/identities/identity_0001/records/${record.recordId}`, {
+    method: "PUT",
+    headers: { authorization: "Bearer valid", "content-type": "application/json", "if-match": "\\\"1\\\"" },
+    body: JSON.stringify({ recordType: "CONTACT_PROFILE", schemaVersion: 1, data: { displayName: "Changed" } }),
+  });
+  assert.equal(updated.status, 409);
+  assert.equal((await updated.json() as { error: string }).error, "record_transition_in_progress");
 });
