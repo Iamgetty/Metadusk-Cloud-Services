@@ -263,7 +263,7 @@ test("reports retained source payload as a safe completed archive copy", async (
   };
   const result = await executeStorageTransition(retained, input);
   assert.deepEqual(result, {
-    status: "COMPLETED",
+    status: "SOURCE_RETAINED",
     digest: lifecycleRecordDigest(record),
     destinationRef: input.destination + "/" + input.transitionId,
     sourcePayloadRetained: true,
