@@ -258,3 +258,16 @@ Implemented on the current PR #6 branch:
 - Added tracker tests and service tests covering create/read/list/update activity capture, tenant isolation, payload exclusion and monotonic updates.
 
 **Remaining:** lifecycle inventory must join record items with activity markers and verify completeness; existing records need a verified baseline before they can be aged into warm/cold tiers. No AWS resources were created.
+
+
+### Verified lifecycle candidate inventory (2026-12-13)
+
+- Added `src/storage-lifecycle-inventory.ts` to assemble lifecycle candidates from an MCS-attested complete identity inventory.
+- Uses strongly consistent, paginated DynamoDB `Query` operations scoped to each tenant/identity partition for `RECORD#` and `ACTIVITY#RECORD#` items; no table Scan.
+- Joins per-record `lastActivityAt` metadata and validates tenant, identity, entity type and timestamp.
+- Requires a verified MCS policy resolver to supply legal hold, retention-expiry, archival-approval and raw-document classification for every record. Missing or unverified metadata fails closed.
+- Records with missing activity markers remain ineligible for age-based tier transitions.
+- Added tests for pagination, activity joins, query-only behavior, attested inventory requirements, duplicate identity rejection, invalid page sizes, missing policy metadata and tenant/identity mismatch.
+- Added `createStorageLifecycleInventory()` factory. The reader is read-only and emits HOT candidates from the existing operational table.
+
+**Remaining:** MCS policy resolver implementation, production inventory source/attestation, activity-marker backfill for existing records, warm/cold inventory adapters and actual transition adapters. No AWS resources were created.
