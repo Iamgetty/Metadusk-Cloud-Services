@@ -22,8 +22,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: product-monorepo/products/metadusk-identity-storage/package-lock.json
       - name: Install dependencies
         run: npm install
       - name: Type-check
