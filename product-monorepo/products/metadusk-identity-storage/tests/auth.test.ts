@@ -39,3 +39,12 @@ test("normalizes all verifier failures to unauthenticated", async () => {
     AuthenticationError,
   );
 });
+
+
+test("rejects tenant identifiers outside the provisioned MIS tenant namespace", () => {
+  assert.throws(() => tenantContextFromClaims({
+    sub: "client_app_01",
+    tenant_id: "tenant_0001",
+    scope: "mis.records.read",
+  } as JWTPayload), AuthenticationError);
+});
