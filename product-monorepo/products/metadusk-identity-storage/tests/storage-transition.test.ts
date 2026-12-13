@@ -6,6 +6,7 @@ import {
   type LifecycleRecord,
   type LifecycleSourceSnapshot,
   type StorageTransitionRepository,
+  type StorageTransitionInput,
 } from "../src/storage-transition.js";
 
 const record: LifecycleRecord = {
@@ -16,7 +17,7 @@ const record: LifecycleRecord = {
   schemaVersion: 1,
   data: { displayName: "Example", nested: { z: 1, a: true } },
 };
-const input = {
+const input: StorageTransitionInput = {
   transitionId: "transition_00000001",
   destination: "S3_GLACIER_FLEXIBLE_RETRIEVAL",
   tenantId: record.tenantId,
