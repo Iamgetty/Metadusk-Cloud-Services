@@ -17,6 +17,14 @@ import {
 } from "./lifecycle-policy-control-plane.js";
 import type { UsageDeadLetterReplayService } from "./usage-outbox.js";
 import type { UsageReconciliationService } from "./usage-reconciliation.js";
+import {
+  OrganisationReviewAuthorizationError,
+  OrganisationReviewConflictError,
+  OrganisationReviewNotFoundError,
+  OrganisationReviewService,
+  type OrganisationReviewIntake,
+  type ApprovedOrganisationConfiguration,
+} from "./organisation-review-control-plane.js";
 
 const MAX_BODY_BYTES = 16 * 1024;
 const TENANT_ID = /^tnt_[A-Za-z0-9_-]{16,80}$/;
@@ -63,7 +71,9 @@ function statusFor(error: unknown): number {
   if (error instanceof AuthenticationError) return 401;
   if (error instanceof TenantAuthorizationError) return 403;
   if (error instanceof TenantNotFoundError) return 404;
-  if (error instanceof TenantConflictError || error instanceof LifecyclePolicyConflictError) return 409;
+  if (error instanceof TenantConflictError || error instanceof LifecyclePolicyConflictError || error instanceof OrganisationReviewConflictError) return 409;
+  if (error instanceof OrganisationReviewAuthorizationError) return 403;
+  if (error instanceof OrganisationReviewNotFoundError) return 404;
   if (error instanceof LifecyclePolicyAuthorizationError) return 403;
   if (error && typeof error === "object" && "statusCode" in error && typeof error.statusCode === "number") return error.statusCode;
   if (error instanceof Error && /scope is required|not authorized/.test(error.message)) return 403;
@@ -107,6 +117,7 @@ export function createMisInternalControlPlaneServer(options: {
   readonly lifecyclePolicies?: DynamoDbLifecyclePolicyControlPlane;
   readonly usageDeadLetters?: UsageDeadLetterReplayService;
   readonly usageReconciliation?: UsageReconciliationService;
+  readonly organisationReviews?: OrganisationReviewService;
   readonly audit?: (event: {
     readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read";
     readonly actorId: string;
@@ -118,6 +129,58 @@ export function createMisInternalControlPlaneServer(options: {
     try {
       const context = await authenticateMcsBearer(request.headers.authorization, options.verifyMcsToken);
       const url = new URL(request.url ?? "/", "http://mis.internal");
+      if (url.pathname === "/internal/v1/organisation-reviews" && request.method === "POST") {
+        if (!options.organisationReviews) {
+          respond(response, 503, { error: "organisation_review_unavailable" });
+          return;
+        }
+        const body = exactObject(await readBody(request), [
+          "organisationName", "legalEntityReference", "accountableContactReference", "servicePurpose",
+          "permittedDataCategories", "residencyRequirement", "crossBorderRestrictions",
+          "retentionRequirement", "legalHoldExpectations", "expectedMonthlyRecords",
+          "expectedMonthlyRequests", "requestedScopes", "evidenceReferences",
+        ]) as unknown as OrganisationReviewIntake;
+        const review = await options.organisationReviews.submit(context, body);
+        response.setHeader("location", "/internal/v1/organisation-reviews/" + encodeURIComponent(review.reviewCaseId));
+        respond(response, 201, { review });
+        return;
+      }
+
+      const organisationReviewMatch = url.pathname.match(/^\\/internal\\/v1\\/organisation-reviews\\/([^/]+)(\\/decision)?$/);
+      if (organisationReviewMatch && request.method === "GET" && !organisationReviewMatch[2]) {
+        if (!options.organisationReviews) {
+          respond(response, 503, { error: "organisation_review_unavailable" });
+          return;
+        }
+        const review = await options.organisationReviews.get(context, decodeURIComponent(organisationReviewMatch[1] ?? ""));
+        respond(response, 200, { review });
+        return;
+      }
+      if (organisationReviewMatch && request.method === "POST" && organisationReviewMatch[2] === "/decision") {
+        if (!options.organisationReviews) {
+          respond(response, 503, { error: "organisation_review_unavailable" });
+          return;
+        }
+        const body = exactObject(await readBody(request), [
+          "expectedVersion", "decision", "decisionNote", "configuration",
+        ]);
+        if (!Number.isSafeInteger(body.expectedVersion) || Number(body.expectedVersion) < 1 ||
+            !["NEEDS_INFORMATION", "APPROVED", "REJECTED"].includes(String(body.decision)) ||
+            typeof body.decisionNote !== "string") {
+          throw Object.assign(new Error("expectedVersion, decision and decisionNote are required."), { statusCode: 400 });
+        }
+        const review = await options.organisationReviews.decide(
+          context,
+          decodeURIComponent(organisationReviewMatch[1] ?? ""),
+          Number(body.expectedVersion),
+          body.decision as "NEEDS_INFORMATION" | "APPROVED" | "REJECTED",
+          body.decisionNote,
+          body.configuration as ApprovedOrganisationConfiguration | undefined,
+        );
+        respond(response, 200, { review });
+        return;
+      }
+
       if (request.method === "POST" && url.pathname === "/internal/v1/tenants") {
         const body = exactObject(await readBody(request), [
           "displayName", "region", "retentionDays", "storageLimitBytes", "monthlyRequestLimit",
