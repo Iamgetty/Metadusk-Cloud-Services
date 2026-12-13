@@ -16,7 +16,7 @@ export interface UsageOutboxRepository {
   listPending(tenantId: string, limit: number): Promise<PendingUsageEvent[]>;
   claim(tenantId: string, eventId: string, leaseId: string, now: string, leaseUntil: string): Promise<PendingUsageEvent | null>;
   markDelivered(tenantId: string, eventId: string, leaseId: string, deliveredAt: string): Promise<boolean>;
-  releaseForRetry(tenantId: string, eventId: string, leaseId: string, failedAt: string): Promise<boolean>;
+  releaseForRetry(tenantId: string, eventId: string, leaseId: string, failedAt: string, retryAt: string): Promise<boolean>;
 }
 
 function assertTenantId(tenantId: string): void {
@@ -44,7 +44,7 @@ export class DynamoDbUsageOutboxRepository implements UsageOutboxRepository {
       const result = await this.client.send(new QueryCommand({
         TableName: this.tableName,
         KeyConditionExpression: "PK = :pk AND begins_with(SK, :eventPrefix)",
-        FilterExpression: "#deliveryStatus = :pending OR (#deliveryStatus = :processing AND leaseUntil <= :now)",
+        FilterExpression: "(#deliveryStatus = :pending AND (attribute_not_exists(nextAttemptAt) OR nextAttemptAt <= :now)) OR (#deliveryStatus = :processing AND leaseUntil <= :now)",
         ExpressionAttributeNames: { "#deliveryStatus": "deliveryStatus" },
         ExpressionAttributeValues: {
           ":pk": `TENANT#${tenantId}`,
@@ -108,16 +108,16 @@ export class DynamoDbUsageOutboxRepository implements UsageOutboxRepository {
     }
   }
 
-  async releaseForRetry(tenantId: string, eventId: string, leaseId: string, failedAt: string): Promise<boolean> {
+  async releaseForRetry(tenantId: string, eventId: string, leaseId: string, failedAt: string, retryAt: string): Promise<boolean> {
     assertTenantId(tenantId); assertEventId(eventId);
     try {
       await this.client.send(new UpdateCommand({
         TableName: this.tableName,
         Key: { PK: `TENANT#${tenantId}`, SK: `USAGE_EVENT#${eventId}` },
-        UpdateExpression: "SET #deliveryStatus = :pending, lastFailedAt = :failedAt REMOVE leaseId, leaseUntil",
+        UpdateExpression: "SET #deliveryStatus = :pending, lastFailedAt = :failedAt, nextAttemptAt = :retryAt REMOVE leaseId, leaseUntil",
         ConditionExpression: "#deliveryStatus = :processing AND leaseId = :leaseId",
         ExpressionAttributeNames: { "#deliveryStatus": "deliveryStatus" },
-        ExpressionAttributeValues: { ":pending": "PENDING", ":processing": "PROCESSING", ":leaseId": leaseId, ":failedAt": failedAt },
+        ExpressionAttributeValues: { ":pending": "PENDING", ":processing": "PROCESSING", ":leaseId": leaseId, ":failedAt": failedAt, ":retryAt": retryAt },
       }));
       return true;
     } catch (error) {
@@ -181,7 +181,10 @@ export class UsageOutboxRunner {
         if (marked) delivered += 1;
         else leaseLost += 1;
       } catch {
-        const released = await this.repository.releaseForRetry(tenantId, event.eventId, leaseId, this.now().toISOString());
+        const failedAt = this.now();
+        const delayMs = Math.min(60 * 60_000, 1_000 * (2 ** Math.min(Math.max((event.attempts ?? 1) - 1, 0), 12)));
+        const retryAt = new Date(failedAt.getTime() + delayMs).toISOString();
+        const released = await this.repository.releaseForRetry(tenantId, event.eventId, leaseId, failedAt.toISOString(), retryAt);
         if (released) failed += 1;
         else leaseLost += 1;
       }
