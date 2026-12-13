@@ -2,6 +2,7 @@ export interface DynamoStreamAttribute {
   readonly S?: string;
   readonly N?: string;
   readonly BOOL?: boolean;
+  readonly NULL?: boolean;
 }
 
 export interface MisDynamoStreamRecord {
