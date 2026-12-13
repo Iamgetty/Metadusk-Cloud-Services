@@ -5,6 +5,8 @@ import type {
   IdentityRecord,
   IdentityRecordPage,
   IdentityRecordRepository,
+  RecordIdempotencyWrite,
+  IdempotencyReplayUnavailableError,
 } from "./types.js";
 import { assertOpaqueId, validateCreateRecordInput } from "./validation.js";
 import type { RecordActivityTracker } from "./record-activity.js";
@@ -49,6 +51,7 @@ export class IdentityRecordService {
     context: AuthenticatedTenantContext,
     identityId: string,
     input: CreateIdentityRecordInput,
+    idempotency?: RecordIdempotencyWrite,
   ): Promise<IdentityRecord> {
     const tenantId = requireTenant(context);
     if (!context.scopes.includes("mis.records.write")) {
@@ -56,6 +59,18 @@ export class IdentityRecordService {
     }
     assertOpaqueId(identityId, "identityId");
     validateCreateRecordInput(input);
+
+    if (idempotency) {
+      const prior = await this.repository.getIdempotencyResult?.({
+        tenantId, requestId: idempotency.requestId,
+        requestFingerprint: idempotency.requestFingerprint, operation: idempotency.operation,
+      });
+      if (prior) {
+        const replay = await this.repository.get({ tenantId, identityId: prior.identityId, recordId: prior.recordId });
+        if (!replay || replay.version !== prior.recordVersion) throw new IdempotencyReplayUnavailableError();
+        return replay;
+      }
+    }
 
     const timestamp = this.now().toISOString();
     const record: IdentityRecord = {
@@ -69,8 +84,13 @@ export class IdentityRecordService {
       createdAt: timestamp,
       updatedAt: timestamp,
     };
-    await this.recordActivity(tenantId, identityId, record.recordId);
+    if (idempotency && this.repository.putIdempotent) {
+      const committed = await this.repository.putIdempotent({ tenantId, identityId, record, idempotency });
+      await this.recordActivity(tenantId, identityId, committed.recordId);
+      return committed;
+    }
     await this.repository.put({ tenantId, identityId, record });
+    await this.recordActivity(tenantId, identityId, record.recordId);
     return record;
   }
 
@@ -122,6 +142,7 @@ export class IdentityRecordService {
     recordId: string,
     input: CreateIdentityRecordInput,
     expectedVersion: number,
+    idempotency?: RecordIdempotencyWrite,
   ): Promise<IdentityRecord> {
     const tenantId = requireTenant(context);
     if (!context.scopes.includes("mis.records.write")) {
@@ -133,6 +154,30 @@ export class IdentityRecordService {
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
       throw new Error("A valid expectedVersion is required.");
     }
+    if (idempotency) {
+      const prior = await this.repository.getIdempotencyResult?.({
+        tenantId, requestId: idempotency.requestId,
+        requestFingerprint: idempotency.requestFingerprint, operation: idempotency.operation,
+      });
+      if (prior) {
+        const replay = await this.repository.get({ tenantId, identityId: prior.identityId, recordId: prior.recordId });
+        if (!replay || replay.version !== prior.recordVersion) throw new IdempotencyReplayUnavailableError();
+        return replay;
+      }
+    }
+
+    if (idempotency) {
+      const prior = await this.repository.getIdempotencyResult?.({
+        tenantId, requestId: idempotency.requestId,
+        requestFingerprint: idempotency.requestFingerprint, operation: idempotency.operation,
+      });
+      if (prior) {
+        const replay = await this.repository.get({ tenantId, identityId: prior.identityId, recordId: prior.recordId });
+        if (!replay || replay.version !== prior.recordVersion) throw new IdempotencyReplayUnavailableError();
+        return replay;
+      }
+    }
+
     const current = await this.repository.get({ tenantId, identityId, recordId });
     if (!current) throw new RecordNotFoundError();
     if (current.version !== expectedVersion) throw new VersionConflictError();
@@ -145,13 +190,13 @@ export class IdentityRecordService {
       version: current.version + 1,
       updatedAt: this.now().toISOString(),
     };
+    if (idempotency && this.repository.putIdempotent) {
+      const committed = await this.repository.putIdempotent({ tenantId, identityId, record: updated, expectedVersion, idempotency });
+      await this.recordActivity(tenantId, identityId, recordId);
+      return committed;
+    }
+    await this.repository.put({ tenantId, identityId, record: updated, expectedVersion });
     await this.recordActivity(tenantId, identityId, recordId);
-    await this.repository.put({
-      tenantId,
-      identityId,
-      record: updated,
-      expectedVersion,
-    });
     return updated;
   }
 
@@ -160,6 +205,7 @@ export class IdentityRecordService {
     identityId: string,
     recordId: string,
     expectedVersion: number,
+    idempotency?: RecordIdempotencyWrite,
   ): Promise<void> {
     const tenantId = requireTenant(context);
     if (!context.scopes.includes("mis.records.write")) {
@@ -173,6 +219,10 @@ export class IdentityRecordService {
     const current = await this.repository.get({ tenantId, identityId, recordId });
     if (!current) throw new RecordNotFoundError();
     if (current.version !== expectedVersion) throw new VersionConflictError();
+    if (idempotency && this.repository.deleteIdempotent) {
+      await this.repository.deleteIdempotent({ tenantId, identityId, recordId, expectedVersion, idempotency });
+      return;
+    }
     await this.repository.delete({ tenantId, identityId, recordId, expectedVersion });
   }
   private async recordActivity(tenantId: string, identityId: string, recordId: string): Promise<void> {

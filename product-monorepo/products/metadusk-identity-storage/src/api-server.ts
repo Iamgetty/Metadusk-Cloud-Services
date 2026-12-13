@@ -12,6 +12,7 @@ import { DuplicateUsageEventError, IdempotencyConflictError, MonthlyRequestQuota
 import { RestoreNotFoundError, RestoreNotRequiredError, type StorageRestoreService } from "./storage-restore-service.js";
 import { RestoreOperationConflictError } from "./storage-restore-ledger.js";
 import type { AuthenticatedTenantContext } from "./types.js";
+import { IdempotencyReplayUnavailableError } from "./types.js";
 import { TenantRateLimitExceededError, type TenantRateLimiter } from "./distributed-rate-limit.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -97,7 +98,7 @@ function statusFor(error: unknown): number {
   if (error instanceof RestoreNotRequiredError || error instanceof RestoreOperationConflictError) return 409;
   if (error instanceof Error && /restoreDays|requestId is required/.test(error.message)) return 400;
   if (error instanceof Error && /fully archived/.test(error.message)) return 409;
-  if (error instanceof VersionConflictError || error instanceof RecordTransitionInProgressError || error instanceof StorageQuotaExceededError || error instanceof IdempotencyConflictError || error instanceof DuplicateUsageEventError || error instanceof ArchiveRestoreRequiredError || error instanceof ArchivedRecordConflictError) return 409;
+  if (error instanceof VersionConflictError || error instanceof RecordTransitionInProgressError || error instanceof StorageQuotaExceededError || error instanceof IdempotencyConflictError || error instanceof DuplicateUsageEventError || error instanceof ArchiveRestoreRequiredError || error instanceof ArchivedRecordConflictError || error instanceof IdempotencyReplayUnavailableError) return 409;
   if (error instanceof MonthlyRequestQuotaExceededError || error instanceof TenantRateLimitExceededError) return 429;
   if (error instanceof TenantNotActiveForUsageError) return 403;
   if (error instanceof InvalidRecordError || (error instanceof Error && /invalid pagination cursor|limit must be/i.test(error.message))) return 400;
@@ -135,10 +136,7 @@ export function createMisApiServer(options: {
       storageDeltaBytes: 0,
       requestFingerprint: fingerprint,
     });
-    if (result === "duplicate" &&
-        operation !== "record.read" &&
-        operation !== "record.list" &&
-        operation !== "record.restore.status") {
+    if (result === "duplicate" && operation === "record.restore.request") {
       throw new DuplicateUsageEventError();
     }
   };
@@ -237,8 +235,11 @@ export function createMisApiServer(options: {
 
       if (request.method === "POST" && !recordId) {
         const input = await readJson(request) as CreateIdentityRecordInput;
-        await admitUsage("record.create", context, id, requestFingerprint(request, input));
-        const record = await options.service.create(context, identityId, input);
+        const fingerprint = requestFingerprint(request, input);
+        await admitUsage("record.create", context, id, fingerprint);
+        const record = await options.service.create(context, identityId, input, {
+          requestId: id, requestFingerprint: fingerprint, operation: "record.create",
+        });
         await audit({ event: "record.created", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId: record.recordId, requestId: id, timestamp: new Date().toISOString() });
         response.setHeader("location", `/v1/identities/${encodeURIComponent(identityId)}/records/${encodeURIComponent(record.recordId)}`);
         writeJson(response, 201, record);
@@ -263,8 +264,11 @@ export function createMisApiServer(options: {
       if (request.method === "PUT" && recordId) {
         const input = await readJson(request) as CreateIdentityRecordInput;
         const version = expectedVersion(request);
-        await admitUsage("record.update", context, id, requestFingerprint(request, input));
-        const record = await options.service.update(context, identityId, recordId, input, version);
+        const fingerprint = requestFingerprint(request, input);
+        await admitUsage("record.update", context, id, fingerprint);
+        const record = await options.service.update(context, identityId, recordId, input, version, {
+          requestId: id, requestFingerprint: fingerprint, operation: "record.update",
+        });
         await audit({ event: "record.updated", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId, requestId: id, timestamp: new Date().toISOString() });
         response.setHeader("etag", `"${record.version}"`);
         writeJson(response, 200, record);
@@ -272,8 +276,11 @@ export function createMisApiServer(options: {
       }
       if (request.method === "DELETE" && recordId) {
         const version = expectedVersion(request);
-        await admitUsage("record.delete", context, id, requestFingerprint(request));
-        await options.service.delete(context, identityId, recordId, version);
+        const fingerprint = requestFingerprint(request);
+        await admitUsage("record.delete", context, id, fingerprint);
+        await options.service.delete(context, identityId, recordId, version, {
+          requestId: id, requestFingerprint: fingerprint, operation: "record.delete",
+        });
         await audit({ event: "record.deleted", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId, requestId: id, timestamp: new Date().toISOString() });
         response.writeHead(204, { "cache-control": "no-store" });
         response.end();
@@ -289,7 +296,7 @@ export function createMisApiServer(options: {
         await audit({ event: "request.denied", ...(context ? { tenantId: context.tenantId, subjectId: context.subjectId } : {}), requestId: id, timestamp: new Date().toISOString() }).catch(() => undefined);
       }
       writeJson(response, status, {
-        error: status === 500 ? "internal_error" : status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status === 409 ? (error instanceof StorageQuotaExceededError ? "storage_quota_exceeded" : error instanceof RecordTransitionInProgressError ? "record_transition_in_progress" : error instanceof DuplicateUsageEventError ? "request_already_admitted" : error instanceof IdempotencyConflictError || error instanceof RestoreOperationConflictError ? "idempotency_conflict" : error instanceof RestoreNotRequiredError ? "restore_not_required" : error instanceof ArchiveRestoreRequiredError ? "restore_required" : error instanceof ArchivedRecordConflictError ? "archive_conflict" : "version_conflict") : status === 413 ? "payload_too_large" : status === 429 ? (error instanceof MonthlyRequestQuotaExceededError ? "monthly_request_quota_exceeded" : "rate_limited") : status === 428 ? "precondition_required" : "invalid_request",
+        error: status === 500 ? "internal_error" : status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status === 409 ? (error instanceof StorageQuotaExceededError ? "storage_quota_exceeded" : error instanceof RecordTransitionInProgressError ? "record_transition_in_progress" : error instanceof DuplicateUsageEventError ? "request_already_admitted" : error instanceof IdempotencyConflictError || error instanceof RestoreOperationConflictError ? "idempotency_conflict" : error instanceof RestoreNotRequiredError ? "restore_not_required" : error instanceof ArchiveRestoreRequiredError ? "restore_required" : error instanceof ArchivedRecordConflictError ? "archive_conflict" : error instanceof IdempotencyReplayUnavailableError ? "idempotency_result_unavailable" : "version_conflict") : status === 413 ? "payload_too_large" : status === 429 ? (error instanceof MonthlyRequestQuotaExceededError ? "monthly_request_quota_exceeded" : "rate_limited") : status === 428 ? "precondition_required" : "invalid_request",
         requestId: id,
       });
     }

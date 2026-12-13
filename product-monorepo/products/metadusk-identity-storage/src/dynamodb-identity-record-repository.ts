@@ -6,7 +6,9 @@ import {
   QueryCommand,
   TransactWriteCommand,
 } from "@aws-sdk/lib-dynamodb";
-import type { IdentityRecordRepository, PutRecordCommand, IdentityRecord, IdentityRecordPage } from "./types.js";
+import type { IdentityRecordRepository, PutRecordCommand, IdentityRecord, IdentityRecordPage, RecordIdempotencyWrite, RecordIdempotencyResult } from "./types.js";
+import { IdempotencyReplayUnavailableError } from "./types.js";
+import { IdempotencyConflictError } from "./usage-metering.js";
 import { lifecycleRecordDigest, type LifecycleRecord } from "./storage-transition.js";
 import { DynamoDbWarmStorageMover } from "./dynamodb-warm-storage.js";
 import type { DynamoDbArchivedRecordRepository } from "./dynamodb-archived-record.js";
@@ -121,6 +123,41 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
   }
 
   async put(command: PutRecordCommand): Promise<void> {
+    await this.putInternal(command);
+  }
+
+  async putIdempotent(command: PutRecordCommand & { readonly idempotency: RecordIdempotencyWrite }): Promise<IdentityRecord> {
+    return this.putInternal(command);
+  }
+
+  async getIdempotencyResult(input: {
+    readonly tenantId: string;
+    readonly requestId: string;
+    readonly requestFingerprint: string;
+    readonly operation: RecordIdempotencyWrite["operation"];
+  }): Promise<RecordIdempotencyResult | null> {
+    if (!/^[A-Za-z0-9_-]{12,80}$/.test(input.requestId) || !/^[a-f0-9]{64}$/.test(input.requestFingerprint)) {
+      throw new Error("Invalid idempotency lookup.");
+    }
+    const result = await this.client.send(new GetCommand({
+      TableName: this.tableName,
+      Key: { PK: `TENANT#${input.tenantId}`, SK: `IDEMPOTENCY#${input.requestId}` },
+      ConsistentRead: true,
+    }));
+    if (!result.Item) return null;
+    if (result.Item.requestFingerprint !== input.requestFingerprint || result.Item.operation !== input.operation) {
+      throw new IdempotencyConflictError();
+    }
+    return {
+      tenantId: input.tenantId, requestId: input.requestId,
+      requestFingerprint: input.requestFingerprint, operation: input.operation,
+      identityId: String(result.Item.identityId), recordId: String(result.Item.recordId),
+      recordVersion: Number(result.Item.recordVersion),
+      statusCode: Number(result.Item.statusCode) as 200 | 201 | 204,
+    };
+  }
+
+  private async putInternal(command: PutRecordCommand): Promise<IdentityRecord> {
     const { storageStatus: _storageStatus, ...recordFields } = command.record;
     const item = {
       PK: partitionKey(command.tenantId, command.identityId),
@@ -190,10 +227,38 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
               ExpressionAttributeValues: values,
             },
           },
+          ...(command.idempotency ? [{
+            Put: {
+              TableName: this.tableName,
+              Item: {
+                PK: `TENANT#${command.tenantId}`, SK: `IDEMPOTENCY#${command.idempotency.requestId}`,
+                entityType: "MIS_IDEMPOTENCY_RESULT", tenantId: command.tenantId,
+                requestId: command.idempotency.requestId,
+                requestFingerprint: command.idempotency.requestFingerprint,
+                operation: command.idempotency.operation, identityId: command.identityId,
+                recordId: command.record.recordId, recordVersion: command.record.version,
+                statusCode: command.idempotency.operation === "record.create" ? 201 : 200,
+                createdAt: new Date().toISOString(),
+              },
+              ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+            },
+          }] : []),
         ],
       }));
+      return command.record;
     } catch (error) {
       if (error instanceof Error && error.name === "TransactionCanceledException") {
+        if (command.idempotency) {
+          const prior = await this.getIdempotencyResult({
+            tenantId: command.tenantId, requestId: command.idempotency.requestId,
+            requestFingerprint: command.idempotency.requestFingerprint, operation: command.idempotency.operation,
+          });
+          if (prior) {
+            const priorRecord = await this.get({ tenantId: prior.tenantId, identityId: prior.identityId, recordId: prior.recordId });
+            if (!priorRecord || priorRecord.version !== prior.recordVersion) throw new IdempotencyReplayUnavailableError();
+            return priorRecord;
+          }
+        }
         const current = command.expectedVersion === undefined ? null : await this.get({
           tenantId: command.tenantId, identityId: command.identityId, recordId: command.record.recordId,
         });
@@ -303,6 +368,25 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
     recordId: string;
     expectedVersion: number;
   }): Promise<void> {
+    await this.deleteInternal(input);
+  }
+
+  async deleteIdempotent(input: {
+    tenantId: string;
+    identityId: string;
+    recordId: string;
+    expectedVersion: number;
+    idempotency: RecordIdempotencyWrite;
+  }): Promise<void> {
+    await this.deleteInternal(input, input.idempotency);
+  }
+
+  private async deleteInternal(input: {
+    tenantId: string;
+    identityId: string;
+    recordId: string;
+    expectedVersion: number;
+  }, idempotency?: RecordIdempotencyWrite): Promise<void> {
     let current = await this.get(input);
     if (!current || current.version !== input.expectedVersion) throw new VersionConflictError();
     current = await this.ensureHotRecord(input, current);
@@ -347,10 +431,31 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
               ExpressionAttributeValues: { ":delta": -payloadBytes(current), ":minimum": payloadBytes(current) },
             },
           },
+          ...(idempotency ? [{
+            Put: {
+              TableName: this.tableName,
+              Item: {
+                PK: `TENANT#${input.tenantId}`, SK: `IDEMPOTENCY#${idempotency.requestId}`,
+                entityType: "MIS_IDEMPOTENCY_RESULT", tenantId: input.tenantId,
+                requestId: idempotency.requestId, requestFingerprint: idempotency.requestFingerprint,
+                operation: idempotency.operation, identityId: input.identityId,
+                recordId: input.recordId, recordVersion: input.expectedVersion,
+                statusCode: 204, createdAt: new Date().toISOString(),
+              },
+              ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+            },
+          }] : []),
         ],
       }));
     } catch (error) {
       if (error instanceof Error && error.name === "TransactionCanceledException") {
+        if (idempotency) {
+          const prior = await this.getIdempotencyResult({
+            tenantId: input.tenantId, requestId: idempotency.requestId,
+            requestFingerprint: idempotency.requestFingerprint, operation: idempotency.operation,
+          });
+          if (prior) return;
+        }
         const latest = await this.get(input);
         if (!latest || latest.version !== input.expectedVersion) throw new VersionConflictError();
         const stored = await this.client.send(new GetCommand({

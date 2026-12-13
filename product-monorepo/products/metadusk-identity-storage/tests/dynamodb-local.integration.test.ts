@@ -93,6 +93,32 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
   await records.put({ tenantId, identityId, record });
   assert.equal((await records.get({ tenantId, identityId, recordId }))?.storageStatus, "HOT");
 
+  const createKey = {
+    requestId: "req_local_create_0001",
+    requestFingerprint: "c".repeat(64),
+    operation: "record.create" as const,
+  };
+  const competingCreate: IdentityRecord = {
+    ...record, recordId: "record_competing_01", data: { displayName: "Losing concurrent attempt" },
+  };
+  const firstCommitted = await records.putIdempotent({
+    tenantId, identityId, record: competingCreate, idempotency: createKey,
+  });
+  assert.equal(firstCommitted.recordId, "record_competing_01");
+  const retryCreate: IdentityRecord = {
+    ...record, recordId: "record_competing_02", data: { displayName: "Retry after commit" },
+  };
+  const canonicalCreate = await records.putIdempotent({
+    tenantId, identityId, record: retryCreate, idempotency: createKey,
+  });
+  assert.equal(canonicalCreate.recordId, "record_competing_01");
+  assert.deepEqual(canonicalCreate.data, { displayName: "Losing concurrent attempt" });
+  assert.equal((await records.getIdempotencyResult({ tenantId, ...createKey }))?.recordVersion, 1);
+  await assert.rejects(
+    records.getIdempotencyResult({ tenantId, ...createKey, requestFingerprint: "d".repeat(64) }),
+    IdempotencyConflictError,
+  );
+
   const updated: IdentityRecord = {
     ...record, version: 2, data: { displayName: "Updated hot payload" },
     updatedAt: "2026-12-13T00:01:00.000Z",

@@ -7,12 +7,44 @@ import { TenantRateLimitExceededError } from "../src/distributed-rate-limit.js";
 import { RecordTransitionInProgressError } from "../src/dynamodb-identity-record-repository.js";
 import { ArchiveRestoreRequiredError } from "../src/dynamodb-archived-record.js";
 import { IdentityRecordService } from "../src/identity-record-service.js";
-import type { IdentityRecord, IdentityRecordRepository, PutRecordCommand } from "../src/types.js";
+import type { IdentityRecord, IdentityRecordRepository, PutRecordCommand, RecordIdempotencyWrite, RecordIdempotencyResult } from "../src/types.js";
+import { IdempotencyConflictError } from "../src/usage-metering.js";
 
 class TestRepository implements IdentityRecordRepository {
   constructor(private readonly blockUpdatesDuringTransition = false) {}
   private records = new Map<string, IdentityRecord>();
+  private idempotency = new Map<string, RecordIdempotencyResult>();
   private key(t: string, i: string, r: string) { return [t, i, r].join(":"); }
+  async getIdempotencyResult(input: { tenantId: string; requestId: string; requestFingerprint: string; operation: RecordIdempotencyWrite["operation"] }) {
+    const result = this.idempotency.get(input.tenantId + ":" + input.requestId);
+    if (!result) return null;
+    if (result.requestFingerprint !== input.requestFingerprint || result.operation !== input.operation) throw new IdempotencyConflictError();
+    return result;
+  }
+  async putIdempotent(command: PutRecordCommand & { idempotency: RecordIdempotencyWrite }) {
+    const prior = await this.getIdempotencyResult({ tenantId: command.tenantId, ...command.idempotency });
+    if (prior) {
+      const record = await this.get({ tenantId: prior.tenantId, identityId: prior.identityId, recordId: prior.recordId });
+      if (!record || record.version !== prior.recordVersion) throw new Error("idempotency result unavailable");
+      return record;
+    }
+    await this.put(command);
+    this.idempotency.set(command.tenantId + ":" + command.idempotency.requestId, {
+      tenantId: command.tenantId, ...command.idempotency, identityId: command.identityId,
+      recordId: command.record.recordId, recordVersion: command.record.version,
+      statusCode: command.idempotency.operation === "record.create" ? 201 : 200,
+    });
+    return command.record;
+  }
+  async deleteIdempotent(input: { tenantId: string; identityId: string; recordId: string; expectedVersion: number; idempotency: RecordIdempotencyWrite }) {
+    const prior = await this.getIdempotencyResult({ tenantId: input.tenantId, ...input.idempotency });
+    if (prior) return;
+    await this.delete(input);
+    this.idempotency.set(input.tenantId + ":" + input.idempotency.requestId, {
+      tenantId: input.tenantId, ...input.idempotency, identityId: input.identityId,
+      recordId: input.recordId, recordVersion: input.expectedVersion, statusCode: 204,
+    });
+  }
   async put(command: PutRecordCommand) {
     if (this.blockUpdatesDuringTransition && command.expectedVersion !== undefined) throw new RecordTransitionInProgressError();
     const key = this.key(command.tenantId, command.identityId, command.record.recordId);
@@ -79,8 +111,10 @@ test("HTTP API authenticates and creates tenant-scoped records", async (t) => {
     headers: { authorization: "Bearer valid", "content-type": "application/json", "x-request-id": "req_create_000001" },
     body: JSON.stringify({ recordType: "CONTACT_PROFILE", schemaVersion: 1, data: { displayName: "Example" } }),
   });
-  assert.equal(replay.status, 409);
-  assert.equal((await replay.json() as { error: string }).error, "request_already_admitted");
+  assert.equal(replay.status, 201);
+  const replayedRecord = await replay.json() as IdentityRecord;
+  assert.equal(replayedRecord.recordId, record.recordId);
+  assert.deepEqual(replayedRecord.data, record.data);
 
   const listed = await fetch(`${base}/v1/identities/identity_0001/records?limit=10`, {
     headers: { authorization: "Bearer valid", "x-request-id": "req_list_0000001" },
