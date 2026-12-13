@@ -4,12 +4,21 @@ import {
   PutCommand,
   DeleteCommand,
   QueryCommand,
+  TransactWriteCommand,
 } from "@aws-sdk/lib-dynamodb";
 import type { IdentityRecordRepository, PutRecordCommand, IdentityRecord, IdentityRecordPage } from "./types.js";
 import { VersionConflictError } from "./identity-record-service.js";
 
 function partitionKey(tenantId: string, identityId: string): string {
   return `TENANT#${tenantId}#IDENTITY#${identityId}`;
+}
+
+export class StorageQuotaExceededError extends Error {
+  constructor() { super("Tenant storage quota exceeded."); this.name = "StorageQuotaExceededError"; }
+}
+
+function payloadBytes(record: IdentityRecord): number {
+  return Buffer.byteLength(JSON.stringify(record.data), "utf8");
 }
 
 function sortKey(recordId: string): string {
@@ -57,21 +66,82 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
       ...command.record,
       entityType: "IDENTITY_RECORD",
     };
+    const metadata = await this.client.send(new GetCommand({
+      TableName: this.tableName,
+      Key: { PK: `TENANT#${command.tenantId}`, SK: "METADATA" },
+      ConsistentRead: true,
+    }));
+    if (!metadata.Item || metadata.Item.status !== "ACTIVE") {
+      throw new Error("Tenant is not active for MIS record operations.");
+    }
+    const limit = metadata.Item.storageLimitBytes ?? null;
+    const version = metadata.Item.version;
+    const newBytes = payloadBytes(command.record);
+    let oldBytes = 0;
+    if (command.expectedVersion !== undefined) {
+      const current = await this.get({ tenantId: command.tenantId, identityId: command.identityId, recordId: command.record.recordId });
+      if (!current || current.version !== command.expectedVersion) throw new VersionConflictError();
+      oldBytes = payloadBytes(current);
+    }
+    const delta = newBytes - oldBytes;
+    const remaining = limit === null ? Number.MAX_SAFE_INTEGER - delta : limit - delta;
+    const storageCondition = delta < 0
+      ? "storageBytes >= :minimum"
+      : "(attribute_not_exists(storageBytes) AND :delta <= :limit) OR (attribute_exists(storageBytes) AND storageBytes <= :remaining)";
+    const values: Record<string, number> = delta < 0
+      ? { ":delta": delta, ":minimum": Math.abs(delta) }
+      : { ":delta": delta, ":limit": limit ?? Number.MAX_SAFE_INTEGER, ":remaining": remaining };
     try {
-      await this.client.send(new PutCommand({
-        TableName: this.tableName,
-        Item: item,
-        ConditionExpression: command.expectedVersion === undefined
-          ? "attribute_not_exists(PK) AND attribute_not_exists(SK)"
-          : "#version = :expectedVersion",
-        ...(command.expectedVersion === undefined ? {} : {
-          ExpressionAttributeNames: { "#version": "version" },
-          ExpressionAttributeValues: { ":expectedVersion": command.expectedVersion },
-        }),
+      await this.client.send(new TransactWriteCommand({
+        TransactItems: [
+          {
+            Put: {
+              TableName: this.tableName,
+              Item: item,
+              ConditionExpression: command.expectedVersion === undefined
+                ? "attribute_not_exists(PK) AND attribute_not_exists(SK)"
+                : "#version = :expectedVersion",
+              ...(command.expectedVersion === undefined ? {} : {
+                ExpressionAttributeNames: { "#version": "version" },
+                ExpressionAttributeValues: { ":expectedVersion": command.expectedVersion },
+              }),
+            },
+          },
+          {
+            ConditionCheck: {
+              TableName: this.tableName,
+              Key: { PK: `TENANT#${command.tenantId}`, SK: "METADATA" },
+              ConditionExpression: "#status = :active AND #version = :tenantVersion AND #limit = :storageLimit",
+              ExpressionAttributeNames: { "#status": "status", "#version": "version", "#limit": "storageLimitBytes" },
+              ExpressionAttributeValues: { ":active": "ACTIVE", ":tenantVersion": version, ":storageLimit": limit },
+            },
+          },
+          {
+            Update: {
+              TableName: this.tableName,
+              Key: { PK: `TENANT#${command.tenantId}`, SK: "USAGE#STORAGE" },
+              UpdateExpression: "ADD storageBytes :delta",
+              ConditionExpression: storageCondition,
+              ExpressionAttributeValues: values,
+            },
+          },
+        ],
       }));
     } catch (error) {
-      if (error instanceof Error && error.name === "ConditionalCheckFailedException") {
-        throw new VersionConflictError();
+      if (error instanceof Error && error.name === "TransactionCanceledException") {
+        const current = command.expectedVersion === undefined ? null : await this.get({
+          tenantId: command.tenantId, identityId: command.identityId, recordId: command.record.recordId,
+        });
+        if (command.expectedVersion !== undefined && current?.version !== command.expectedVersion) throw new VersionConflictError();
+        if (delta > 0) {
+          const usage = await this.client.send(new GetCommand({
+            TableName: this.tableName,
+            Key: { PK: `TENANT#${command.tenantId}`, SK: "USAGE#STORAGE" },
+            ConsistentRead: true,
+          }));
+          const used = Number(usage.Item?.storageBytes ?? 0);
+          if (limit !== null && used + delta > limit) throw new StorageQuotaExceededError();
+        }
       }
       throw error;
     }
@@ -136,20 +206,55 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
     recordId: string;
     expectedVersion: number;
   }): Promise<void> {
+    const current = await this.get(input);
+    if (!current || current.version !== input.expectedVersion) throw new VersionConflictError();
+    const metadata = await this.client.send(new GetCommand({
+      TableName: this.tableName,
+      Key: { PK: `TENANT#${input.tenantId}`, SK: "METADATA" },
+      ConsistentRead: true,
+    }));
+    if (!metadata.Item || metadata.Item.status !== "ACTIVE") {
+      throw new Error("Tenant is not active for MIS record operations.");
+    }
     try {
-      await this.client.send(new DeleteCommand({
-        TableName: this.tableName,
-        Key: {
-          PK: partitionKey(input.tenantId, input.identityId),
-          SK: sortKey(input.recordId),
-        },
-        ConditionExpression: "#version = :expectedVersion",
-        ExpressionAttributeNames: { "#version": "version" },
-        ExpressionAttributeValues: { ":expectedVersion": input.expectedVersion },
+      await this.client.send(new TransactWriteCommand({
+        TransactItems: [
+          {
+            Delete: {
+              TableName: this.tableName,
+              Key: { PK: partitionKey(input.tenantId, input.identityId), SK: sortKey(input.recordId) },
+              ConditionExpression: "#version = :expectedVersion",
+              ExpressionAttributeNames: { "#version": "version" },
+              ExpressionAttributeValues: { ":expectedVersion": input.expectedVersion },
+            },
+          },
+          {
+            ConditionCheck: {
+              TableName: this.tableName,
+              Key: { PK: `TENANT#${input.tenantId}`, SK: "METADATA" },
+              ConditionExpression: "#status = :active AND #version = :tenantVersion AND #limit = :storageLimit",
+              ExpressionAttributeNames: { "#status": "status", "#version": "version", "#limit": "storageLimitBytes" },
+              ExpressionAttributeValues: {
+                ":active": "ACTIVE", ":tenantVersion": metadata.Item.version,
+                ":storageLimit": metadata.Item.storageLimitBytes ?? null,
+              },
+            },
+          },
+          {
+            Update: {
+              TableName: this.tableName,
+              Key: { PK: `TENANT#${input.tenantId}`, SK: "USAGE#STORAGE" },
+              UpdateExpression: "ADD storageBytes :delta",
+              ConditionExpression: "storageBytes >= :minimum",
+              ExpressionAttributeValues: { ":delta": -payloadBytes(current), ":minimum": payloadBytes(current) },
+            },
+          },
+        ],
       }));
     } catch (error) {
-      if (error instanceof Error && error.name === "ConditionalCheckFailedException") {
-        throw new VersionConflictError();
+      if (error instanceof Error && error.name === "TransactionCanceledException") {
+        const latest = await this.get(input);
+        if (!latest || latest.version !== input.expectedVersion) throw new VersionConflictError();
       }
       throw error;
     }
