@@ -27,10 +27,11 @@ export type RestoreWorkerResult =
   | { readonly status: "BUSY" }
   | { readonly status: "PENDING"; readonly retryAt: number }
   | { readonly status: "AVAILABLE"; readonly operation: RestoreOperation }
+  | { readonly status: "RETRY" }
   | { readonly status: "FAILED" };
 
 function stableErrorCode(error: unknown): string {
-  if (error instanceof Error && /^[A-Za-z0-9_]{1,80}$/.test(error.name)) return error.name.toUpperCase();
+  if (error instanceof Error && /^[A-Za-z0-9_]{1,80}$/.test(error.message)) return error.message.toUpperCase();
   return "RESTORE_WORKER_ERROR";
 }
 
@@ -110,13 +111,13 @@ export class StorageRestoreWorker {
       });
       return { status: "AVAILABLE", operation: available };
     } catch (error) {
-      await this.ledger.releaseForRetry({
+      const outcome = await this.ledger.releaseForRetry({
         ...lease,
         retryAt: Math.floor(this.options.now().getTime() / 1000) + this.options.retrySeconds,
         lastErrorCode: stableErrorCode(error),
         maxAttempts: this.options.maxAttempts,
       });
-      return { status: "FAILED" };
+      return { status: outcome === "FAILED" ? "FAILED" : "RETRY" };
     }
   }
 
