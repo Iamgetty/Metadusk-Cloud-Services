@@ -27,6 +27,7 @@ class MemoryTenantRepository implements TenantMetadataRepository {
 }
 
 const admin: McsControlPlaneContext = { actorId: "mcs_operator_01", scopes: ["mcs.mis.tenants.manage"] };
+const approver: McsControlPlaneContext = { actorId: "mcs_reviewer_02", scopes: ["mcs.mis.tenants.manage", "mcs.mis.tenants.approve"] };
 const fixedDate = () => new Date("2026-12-13T00:00:00.000Z");
 
 test("provisions tenant metadata without creating client credentials", async () => {
@@ -53,10 +54,13 @@ test("rejects callers without the MCS internal management scope", async () => {
 test("enforces tenant lifecycle transitions and optimistic versioning", async () => {
   const service = new TenantControlPlaneService(new MemoryTenantRepository(), fixedDate, () => "b".repeat(32));
   const tenant = await service.provision(admin, { displayName: "Example Organisation", region: "eu-north-1", retentionDays: 365 });
-  const active = await service.transition(admin, tenant.tenantId, "ACTIVE", 1);
+  await assert.rejects(service.transition(admin, tenant.tenantId, "ACTIVE", 1), TenantAuthorizationError);
+  const active = await service.transition(approver, tenant.tenantId, "ACTIVE", 1);
   assert.equal(active.status, "ACTIVE");
   assert.equal(active.version, 2);
-  await assert.rejects(service.transition(admin, tenant.tenantId, "DELETED", 2), TenantConflictError);
+  assert.equal(active.approvedBy, approver.actorId);
+  assert.equal(active.approvedAt, fixedDate().toISOString());
+  await assert.rejects(service.transition(approver, tenant.tenantId, "DELETED", 2), TenantConflictError);
   await assert.rejects(service.transition(admin, tenant.tenantId, "SUSPENDED", 1), TenantConflictError);
 });
 
