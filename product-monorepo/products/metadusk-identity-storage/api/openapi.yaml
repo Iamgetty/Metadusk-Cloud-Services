@@ -238,6 +238,7 @@ components:
         data: { type: object, additionalProperties: true }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+        storageStatus: { type: string, enum: [HOT, ARCHIVE_PENDING], description: Customer-safe storage lifecycle state; internal archive references are never exposed. }
     RestoreRequest:
       type: object
       additionalProperties: false
