@@ -51,7 +51,8 @@ function exactObject(value: unknown, allowed: readonly string[]): Record<string,
 }
 
 function statusFor(error: unknown): number {
-  if (error instanceof AuthenticationError || error instanceof TenantAuthorizationError) return 403;
+  if (error instanceof AuthenticationError) return 401;
+  if (error instanceof TenantAuthorizationError) return 403;
   if (error instanceof TenantNotFoundError) return 404;
   if (error instanceof TenantConflictError) return 409;
   if (error && typeof error === "object" && "statusCode" in error && typeof error.statusCode === "number") return error.statusCode;
@@ -134,7 +135,7 @@ export function createMisInternalControlPlaneServer(options: {
         }) + "\n");
       }
       respond(response, status, {
-        error: status === 403 ? "forbidden" : status === 404 ? "not_found" :
+        error: status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "not_found" :
           status === 409 ? "tenant_conflict" : status === 413 ? "payload_too_large" :
           status === 400 ? "invalid_request" : "internal_error",
       });
