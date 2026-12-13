@@ -27,7 +27,7 @@ The canonical product workspace currently exists on the open PR branch, not yet 
 
 **Rules:** PR #5 → PR #6 is the only active merge chain. Do not merge PR #4 or recreate its files in the canonical workspace. Keep `services/storage/mis/` as a pointer/documentation location only; implementation belongs in the canonical product directory. No PR merge, AWS provisioning, paid retrieval or deployment without explicit approval.
 
-**Latest checked branch verification:** CI run #362 passed on commit `6ad0edd0f0f17d26e5d070f2417928d5c53989e1`, including type-check, build, full test suite, DynamoDB Local hot/warm/cold integration, concurrent tenant rate-limit qualification and suspended-tenant usage-counter reconciliation. Runs #363–#365 are validating later documentation alignment; record the exact latest head only after its run completes. CI success, including DynamoDB Local, is not real AWS integration or production-readiness evidence.
+**Latest checked branch verification:** CI run #362 passed on commit `6ad0edd0f0f17d26e5d070f2417928d5c53989e1`, including type-check, build, full test suite, DynamoDB Local hot/warm/cold integration, concurrent tenant rate-limit qualification and suspended-tenant usage-counter reconciliation. Later documentation and runbook commits are awaiting exact-head CI. CI success, including DynamoDB Local, is not real AWS integration or production-readiness evidence.
 
 ## 3. Three-programme delivery structure
 
@@ -115,7 +115,7 @@ Each batch has one bounded outcome. A batch is not complete merely because a typ
 | 3.4 | Durable usage outbox, leases, retry/backoff and dead-letter state | IMPLEMENTED as a worker primitive |
 | 3.5 | Approved downstream sink, scheduler, trusted tenant inventory and dead-letter review/replay | BOUNDED RUNNER OVER MCS-VERIFIED TENANT INVENTORY AND GENERIC HTTPS SINK ADAPTER IMPLEMENTED; approved endpoint/secret, scheduler, inventory provider and dead-letter operator workflow pending |
 | 3.6 | Request response replay/recoverable state after admission but before operation completion | PARTIAL — SHA-256 canonical fingerprint prevents key reuse with a different request; duplicate safe reads are re-executed without double metering. Durable write-response replay and crash-safe operation completion remain unimplemented |
-| 3.7 | Usage/counter reconciliation, drift alerts, tenant usage reporting and operator view | NOT IMPLEMENTED |
+| 3.7 | Usage/counter reconciliation, drift alerts, tenant usage reporting and operator view | PARTIAL — monthly request-counter dry-run/apply reconciliation implemented and DynamoDB Local qualified; storage-byte reconciliation exists. Drift alerts, scheduled execution, tenant reporting and operator view remain |
 | 3.8 | Commercial allowance/overage rules and billing integration | PRODUCT/COMMERCIAL DECISION PENDING; no billing or payment collection exists |
 
 **Exit gate:** recoverable request semantics, reconciled counters, observable outbox delivery and proven quota behavior. No invoice/payment work before commercial approval.
