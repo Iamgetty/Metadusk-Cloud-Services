@@ -146,3 +146,39 @@ test("rejects activity metadata that crosses tenant or identity boundaries", asy
   }), /outside the verified tenant identity/);
   assert.ok(calls.length > 0);
 });
+
+
+test("rejects inconsistent activity timestamp and millisecond epoch metadata", async () => {
+  const client = {
+    async send(command: { input: Record<string, unknown> }) {
+      const values = command.input.ExpressionAttributeValues as Record<string, unknown>;
+      if (values[":prefix"] === "ACTIVITY#RECORD#") {
+        return {
+          Items: [{
+            entityType: "MIS_RECORD_ACTIVITY",
+            tenantId,
+            identityId,
+            recordId: "record_0001",
+            lastActivityAt: "2026-10-01T00:00:00.000Z",
+            lastActivityAtEpochMs: 1,
+          }],
+        };
+      }
+      return {
+        Items: [{
+          entityType: "IDENTITY_RECORD",
+          tenantId,
+          identityId,
+          recordId: "record_0001",
+          createdAt: "2025-01-01T00:00:00.000Z",
+        }],
+      };
+    },
+  };
+  const inventory = new DynamoDbStorageLifecycleInventory(client as unknown as DynamoDBDocumentClient, "mis-table", resolver);
+  await assert.rejects(inventory.load({
+    tenantId,
+    identityIds: [identityId],
+    identityInventoryVerified: true,
+  }), /invalid or inconsistent timestamp/);
+});
