@@ -280,9 +280,6 @@ components:
       name: tenantId
       required: true
       schema: { type: string, pattern: '^tnt_[A-Za-z0-9_-]{16,80}$' }
- }
-        tenantStatus: { type: string, enum: [PROVISIONING, ACTIVE, SUSPENDED, DELETION_PENDING, DELETED] }
-        month: { type: string, pattern: '^\\d{4}-(0[1-9]|1[0-2])    OrganisationReviewIntake:
       type: object
       additionalProperties: false
       required: [organisationName, legalEntityReference, accountableContactReference, servicePurpose, permittedDataCategories, residencyRequirement, crossBorderRestrictions, retentionRequirement, legalHoldExpectations, expectedMonthlyRecords, expectedMonthlyRequests, requestedScopes, evidenceReferences]
