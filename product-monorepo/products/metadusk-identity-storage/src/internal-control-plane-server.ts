@@ -220,6 +220,7 @@ export function createMisInternalControlPlaneServer(options: {
       }
 
       if (request.method === "POST" && url.pathname === "/internal/v1/tenants") {
+        if (!context.scopes.includes("mcs.mis.tenants.provision.unreviewed")) throw new TenantAuthorizationError();
         const body = exactObject(await readBody(request), [
           "displayName", "region", "retentionDays", "storageLimitBytes", "monthlyRequestLimit",
         ]) as unknown as ProvisionTenantInput;
