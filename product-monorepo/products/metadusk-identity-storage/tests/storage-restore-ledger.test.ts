@@ -14,6 +14,8 @@ const input: RestoreOperationInput = {
   recordId: "record_0001",
   recordVersion: 4,
   archiveRef: "opaque-archive-ref",
+  transitionId: "transition_00000001",
+  digest: "a".repeat(64),
   storageClass: "S3_GLACIER_FLEXIBLE_RETRIEVAL",
   requestedBy: "client_app_01",
   requestId: "request_00000001",
@@ -67,6 +69,12 @@ function fakeClient() {
             delete item.leaseUntil;
             delete item.retryAt;
             delete item.lastErrorCode;
+          } else if (values[":attempts"] === undefined) {
+            item.status = "REQUESTED";
+            item.retryAt = values[":retryAt"];
+            delete item.leaseId;
+            delete item.leaseUntil;
+            item.updatedAt = values[":updatedAt"];
           } else {
             if (Number(item.attempts) !== Number(values[":attempts"])) throw conditionalError();
             const failed = expression.includes(":failed");
