@@ -31,13 +31,13 @@ Delivery is governed by three programmes: Programme 1 (Stages 0–4: Foundation 
 
 ## Current implementation
 
-The open PR #6 branch contains a tenant-scoped record API, JWT/JWKS authentication, DynamoDB hot-store adapter, tenant metadata/control-plane domain, atomic usage/storage quotas, usage outbox worker primitive, lifecycle policy/activity/inventory/backfill, durable archival transition orchestration, S3 Glacier adapter, restore API/ledger and standalone restore worker logic.
+The open PR #6 branch contains a tenant-scoped record API, JWT/JWKS authentication, DynamoDB hot-store adapter, separate MCS operator API with two-person tenant activation and transactional audit, tenant-wide distributed rate limiting, atomic usage/storage quotas, sanitized usage outbox with generic HTTPS sink adapter, suspended-tenant usage-counter reconciliation, lifecycle policy/activity/inventory/backfill, durable archival transitions, S3 Glacier adapter, archive-aware customer reads, warm/cold rehydration, restore API/ledger/worker and bounded restore-expiry worker.
 
-This is implementation code, not proof of a production service. The tenant operator workflow, usage sink/scheduler, warm Standard-IA adapter, archive-aware customer reads, restore rehydration, retention/export/deletion workflows, production AWS configuration, production worker scheduling and security/operational qualification remain incomplete.
+This is implementation code, not proof of a production service. Remaining Programme 1 gaps include DII/MAS issuer ownership and integration, external organisation review workflow, durable write-response replay/crash recovery, approved usage endpoint and scheduler/inventory, dead-letter operations, retrieval-cost disclosure, warm/cold AWS resources and real AWS qualification. Retention/export/deletion, production security and operational qualification remain later programme gates.
 
 ## AWS boundary
 
-The existing DynamoDB hot table `mis-identity-records` was inspected read-only on 2026-12-13: ACTIVE in `eu-north-1`, PAY_PER_REQUEST, STANDARD, PK/SK String, deletion protection enabled, PITR enabled for 35 days and zero items. No warm table, MIS archive bucket or MIS-specific KMS alias was found. See [AWS Environment Baseline](docs/AWS-ENVIRONMENT-BASELINE.md). No AWS resources or policies were changed; real AWS integration and reviewed IaC remain outstanding.
+The existing DynamoDB hot table `mis-identity-records` was inspected read-only on 2026-12-13: ACTIVE in `eu-north-1`, PAY_PER_REQUEST, STANDARD, PK/SK String, deletion protection enabled, PITR enabled for 35 days and zero items. No warm table, dedicated MIS archive bucket or MIS-specific KMS alias was found. See [AWS Environment Baseline](docs/AWS-ENVIRONMENT-BASELINE.md). No AWS resources or policies were changed; real AWS integration and reviewed IaC remain outstanding.
 
 ## Local development
 
@@ -46,4 +46,4 @@ The existing DynamoDB hot table `mis-identity-records` was inspected read-only o
 - `npm run build`
 - `npm test`
 
-See [API Operations](docs/API-OPERATIONS.md) for runtime configuration. CI status is tracked on the current PR #6 head; passing repository tests, including DynamoDB Local, does not constitute real AWS integration or production-readiness evidence.
+See [API Operations](docs/API-OPERATIONS.md), [Usage Metering and Quotas](docs/USAGE-METERING-AND-QUOTAS.md) and [Usage Event Sink Contract](docs/USAGE-EVENT-SINK-CONTRACT.md) for runtime configuration and worker contracts. CI status is tracked on the current PR #6 head; passing repository tests, including DynamoDB Local, does not constitute real AWS integration or production-readiness evidence.
