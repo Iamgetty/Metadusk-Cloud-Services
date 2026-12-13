@@ -188,7 +188,7 @@ test("failed restore is retried then terminally failed at attempt limit", async 
   });
   assert.equal(await ledger.releaseForRetry({
     tenantId: input.tenantId, restoreId: input.restoreId,
-    leaseId: "restore_worker_1", retryAt: 1_797_000_000,
+    leaseId: "restore_worker_1", retryAt: 1_797_206_400,
     lastErrorCode: "GLACIER_RESTORE_PENDING", maxAttempts: 2,
   }), "RETRY");
   fake.setNow("2026-12-14T00:00:00.000Z");
@@ -199,7 +199,7 @@ test("failed restore is retried then terminally failed at attempt limit", async 
   assert.ok(second);
   assert.equal(await ledger.releaseForRetry({
     tenantId: input.tenantId, restoreId: input.restoreId,
-    leaseId: "restore_worker_2", retryAt: 1_797_000_100,
+    leaseId: "restore_worker_2", retryAt: 1_797_206_500,
     lastErrorCode: "GLACIER_RESTORE_FAILED", maxAttempts: 2,
   }), "FAILED");
   assert.equal(fake.getItem()?.status, "FAILED");
