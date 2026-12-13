@@ -146,7 +146,7 @@ export function createMisInternalControlPlaneServer(options: {
         return;
       }
 
-      const organisationReviewMatch = url.pathname.match(/^\\/internal\\/v1\\/organisation-reviews\\/([^/]+)(\\/decision)?$/);
+      const organisationReviewMatch = url.pathname.match(/^\/internal\/v1\/organisation-reviews\/([^/]+)(\/decision)?$/);
       if (organisationReviewMatch && request.method === "GET" && !organisationReviewMatch[2]) {
         if (!options.organisationReviews) {
           respond(response, 503, { error: "organisation_review_unavailable" });
