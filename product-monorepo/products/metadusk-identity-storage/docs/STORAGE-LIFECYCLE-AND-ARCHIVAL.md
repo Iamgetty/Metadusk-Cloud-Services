@@ -132,3 +132,19 @@ Implemented in `src/storage-lifecycle-inventory.ts`:
 - The inventory reader is read-only and does not move, delete or mutate data.
 
 The inventory reader assumes the configured source table is the hot DynamoDB Standard table. It currently emits HOT candidates only; warm/cold source inventory and tier-aware restoration are future adapters.
+
+
+## Existing-record activity baseline backfill
+
+Implemented in `src/storage-activity-backfill.ts` and exposed through `createStorageActivityBackfillService()`:
+
+- Requires a complete MCS-verified tenant identity inventory and a separately MCS-verified activity baseline with exactly one entry per existing record.
+- Reads the tenant metadata and requires `SUSPENDED` status before inventory loading and again before every marker write.
+- Loads current records/activity markers through the verified Query-only lifecycle inventory.
+- Rejects missing, duplicate, unknown, out-of-inventory, invalid or future-dated baseline entries before writing.
+- Supports `DRY_RUN` and `APPLY`. It only writes missing markers or advances a marker when the verified baseline is newer; the activity tracker enforces monotonic millisecond precision so a concurrent newer read/write cannot be overwritten by an older baseline.
+- Writes are idempotent. If a worker stops part-way through, rerun the same verified baseline after confirming tenant suspension.
+
+**Operational control:** MCS must keep the tenant suspended for the entire backfill and must not resume it until the operation is complete and reviewed. The implementation rechecks tenant status before each write, but tenant suspension and marker updates are not yet one cross-item DynamoDB transaction; the MCS operator workflow must prevent concurrent resume during the job.
+
+This backfill does not infer activity from `createdAt` or `updatedAt`; the baseline must come from an independently verified source. It does not archive or delete any identity records.
