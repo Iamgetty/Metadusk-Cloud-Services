@@ -145,7 +145,7 @@ export function createMisApiServer(options: {
 
   return createServer(async (request, response) => {
     const started = Date.now();
-    let id = randomUUID();
+    let id: string = randomUUID();
     let context;
     try {
       if (request.method === "GET" && request.url === "/healthz") {
