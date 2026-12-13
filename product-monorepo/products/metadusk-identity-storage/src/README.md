@@ -1,11 +1,26 @@
-# MIS source
+# MIS source layout
 
 - `types.ts` — domain and repository contracts.
 - `validation.ts` — opaque identifier and prohibited-secret validation.
-- `identity-record-service.ts` — tenant-scoped create/read/update/delete use cases.
-- `dynamodb-identity-record-repository.ts` — conditional DynamoDB persistence adapter.
-- `create-repository.ts` — environment-based adapter factory using the AWS SDK default credential chain.
+- `identity-record-service.ts` — tenant-scoped record use cases.
+- `auth.ts` — JWT/JWKS verification and authenticated tenant context.
+- `api-server.ts` — customer HTTPS API routes, request parsing, metering, audit events and error mapping.
+- `dynamodb-identity-record-repository.ts` — conditional hot-store persistence, quota transactions and safe customer projection.
+- `tenant-control-plane.ts` — internal tenant metadata lifecycle domain and DynamoDB adapter.
+- `usage-metering.ts`, `usage-outbox.ts` — atomic admission/quota primitives and a separately invoked outbox worker primitive.
+- `storage-lifecycle.ts`, `record-activity.ts`, `storage-lifecycle-inventory.ts`, `storage-activity-backfill.ts` — lifecycle policy, trusted activity, candidate inventory and verified baseline backfill.
+- `lifecycle-policy-resolver.ts`, `lifecycle-policy-control-plane.ts` — MCS lifecycle policy metadata and two-person approval domain modules.
+- `lifecycle-operation-ledger.ts`, `storage-transition.ts`, `dynamodb-storage-transition.ts` — durable transition state and source/destination orchestration.
+- `s3-glacier-archive-store.ts`, `storage-archive-manifest.ts` — cold archive adapter and manifest repository.
+- `storage-restore-ledger.ts`, `storage-restore-service.ts`, `storage-restore-worker.ts` — tenant-authorized restore API domain, durable restore state and standalone worker execution logic.
+- `create-repository.ts` — AWS SDK repository/worker factories using the default credential chain.
 
-The HTTP authentication layer must construct `AuthenticatedTenantContext` from validated machine credentials. Never construct it from request body, query parameters or an untrusted tenant header.
+## Trust boundary
 
-The API server/handler is not implemented yet. Do not expose the domain service directly to an untrusted network until authentication, scope enforcement, request parsing, rate limiting, audit events and error mapping are implemented.
+Only the HTTP authentication layer may construct `AuthenticatedTenantContext`, from a validated machine credential. Never derive it from request body, query parameters or an untrusted tenant header. Internal MCS contexts must be created only after trusted MCS workload/operator authentication; the current internal control-plane modules are not public customer routes.
+
+## Runtime and lifecycle boundaries
+
+The API process does not start lifecycle, usage-outbox or restore workers. Factories and worker logic exist, but production scheduling, worker deployment, approved downstream sinks and operator workflows remain separate work. The restore worker currently verifies an archive and marks the temporary archive copy available while confirming the retained hot source still exists; it does not rehydrate or route customer GET/list to S3.
+
+Source payload cleanup is intentionally blocked until archive-aware reads and safe rehydration are implemented and tested. Do not bypass `ArchivePayloadCleanupBlockedError` or delete source payloads manually.
