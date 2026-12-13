@@ -208,3 +208,25 @@ test("rejects invalid restore duration and mismatched storage class", async () =
     "S3_GLACIER_DEEP_ARCHIVE",
   ), /storage class/);
 });
+
+
+test("rejects malformed archive references and unsupported Deep Archive expedited tier", async () => {
+  const fake = fakeS3();
+  const store = new S3GlacierArchiveObjectStore(fake.client, "mis-private-archive", "kms-key");
+  await assert.rejects(store.getRestoreStatus(
+    "mis/v1/../unexpected.json",
+    "S3_GLACIER_FLEXIBLE_RETRIEVAL",
+  ), /Archive reference is invalid/);
+  const written = await store.writeDestination({
+    transitionId,
+    destination: "S3_GLACIER_DEEP_ARCHIVE",
+    record,
+    digest: lifecycleRecordDigest(record),
+  });
+  await assert.rejects(store.requestRestore({
+    archiveRef: written.destinationRef,
+    storageClass: "S3_GLACIER_DEEP_ARCHIVE",
+    restoreDays: 3,
+    tier: "Expedited",
+  }), /not supported for Glacier Deep Archive/);
+});
