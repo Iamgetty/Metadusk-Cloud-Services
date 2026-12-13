@@ -24,6 +24,8 @@ export interface IdentityRecord {
   readonly data: { [key: string]: JsonValue };
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** Customer-safe lifecycle state; internal archive references remain private. */
+  readonly storageStatus?: "HOT" | "ARCHIVE_PENDING";
 }
 
 export interface IdentityRecordPage {
