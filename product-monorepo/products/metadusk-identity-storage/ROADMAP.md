@@ -379,3 +379,6 @@ Implemented on the current PR #6 branch:
 - Updated `.env.example` and lifecycle architecture documentation. The adapter provisions nothing.
 
 **Remaining:** concrete DynamoDB source/lease adapter, atomic archive-manifest write, restore worker integration, retrieval-cost disclosure, warm Standard-IA adapter and reviewed IaC. No bucket, KMS key, IAM policy or paid retrieval created.
+
+
+**Verification and integrity refinement:** S3 adapter now conforms to the transition repository port and validates expected record version, tenant/identity/record ownership, restored-object checksum/digest and SSE-KMS key. Glacier Deep Archive Expedited retrieval is rejected. CI run #202 passed on `19d4a67cce2d10ad1d2462a8da2d06699ac352d3` (type-check, production build and full tests).
