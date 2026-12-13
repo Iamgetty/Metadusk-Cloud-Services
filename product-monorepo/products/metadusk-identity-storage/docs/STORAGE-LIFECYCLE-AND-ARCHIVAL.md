@@ -145,6 +145,6 @@ Implemented in `src/storage-activity-backfill.ts` and exposed through `createSto
 - Supports `DRY_RUN` and `APPLY`. It only writes missing markers or advances a marker when the verified baseline is newer; the activity tracker enforces monotonic millisecond precision so a concurrent newer read/write cannot be overwritten by an older baseline.
 - Writes are idempotent. If a worker stops part-way through, rerun the same verified baseline after confirming tenant suspension.
 
-**Operational control:** MCS must keep the tenant suspended for the entire backfill and must not resume it until the operation is complete and reviewed. The implementation rechecks tenant status before each write, but tenant suspension and marker updates are not yet one cross-item DynamoDB transaction; the MCS operator workflow must prevent concurrent resume during the job.
+**Operational control:** MCS must keep the tenant suspended for the entire backfill and must not resume it until the operation is complete and reviewed. Each marker write is a DynamoDB transaction that condition-checks the tenant's SUSPENDED status and exact metadata version alongside the activity update. A concurrent resume or tenant metadata change therefore cancels the marker write; the worker stops and must be re-run only after MCS re-verification.
 
 This backfill does not infer activity from `createdAt` or `updatedAt`; the baseline must come from an independently verified source. It does not archive or delete any identity records.
