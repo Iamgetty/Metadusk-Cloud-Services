@@ -6,15 +6,17 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "start": "MIS_API_AUTOSTART=true node --import tsx src/api-server.ts"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.900.0",
-    "@aws-sdk/lib-dynamodb": "^3.900.0"
+    "@aws-sdk/lib-dynamodb": "^3.900.0",
+    "jose": "^6.1.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0"
   }
-}
+}\n
