@@ -43,9 +43,11 @@ function writeJson(response: ServerResponse, status: number, body: unknown): voi
 
 function requestId(request: IncomingMessage): string {
   const supplied = request.headers["x-request-id"];
-  return typeof supplied === "string" && /^[A-Za-z0-9_-]{12,80}$/.test(supplied)
-    ? supplied
-    : randomUUID();
+  if (supplied === undefined) return randomUUID();
+  if (typeof supplied !== "string" || !/^[A-Za-z0-9_-]{12,80}$/.test(supplied)) {
+    throw new InvalidRecordError("X-Request-ID must contain 12 to 80 letters, numbers, underscores or hyphens.");
+  }
+  return supplied;
 }
 
 async function readJson(request: IncomingMessage): Promise<unknown> {
@@ -142,10 +144,11 @@ export function createMisApiServer(options: {
   };
 
   return createServer(async (request, response) => {
-    const id = requestId(request);
     const started = Date.now();
+    let id = randomUUID();
     let context;
     try {
+      id = requestId(request);
       if (request.method === "GET" && request.url === "/healthz") {
         writeJson(response, 200, { status: "ok", service: "mis-api" });
         return;
@@ -194,6 +197,9 @@ export function createMisApiServer(options: {
       }
       const restoreRequestMatch = parsedUrl.pathname.match(/^\/v1\/identities\/([^/]+)\/records\/([^/]+)\/restore$/);
       if (request.method === "POST" && restoreRequestMatch) {
+        if (request.headers["x-request-id"] === undefined) {
+          throw new InvalidRecordError("X-Request-ID is required for restore requests.");
+        }
         if (!options.restoreService) throw new Error("Restore service is unavailable.");
         const body = await readJson(request);
         if (!body || typeof body !== "object" || Array.isArray(body)) {
