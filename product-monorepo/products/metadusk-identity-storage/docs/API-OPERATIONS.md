@@ -1,0 +1,85 @@
+# MIS API Operations
+
+## Runtime requirements
+
+- Node.js 24 or the supplied container image.
+- A dedicated workload identity with short-lived AWS credentials from the AWS SDK default credential chain.
+- DynamoDB table configured through `MIS_IDENTITY_RECORDS_TABLE`.
+- An approved machine-to-machine identity issuer exposing a JWKS endpoint over HTTPS.
+
+## Required environment
+
+| Variable | Purpose |
+|---|---|
+| `MIS_IDENTITY_RECORDS_TABLE` | Exact DynamoDB table name |
+| `AWS_REGION` | AWS region, initially `eu-north-1` |
+| `MIS_JWKS_URL` | HTTPS JWKS endpoint used to verify signing keys |
+| `MIS_JWT_ISSUER` | Exact expected JWT issuer |
+| `MIS_JWT_AUDIENCE` | Expected API audience |
+| `PORT` | HTTP listen port, default 8080 |
+| `MIS_API_AUTOSTART` | Set to `true` for the process entrypoint |
+
+Do not place AWS access keys, signing private keys, client secrets or production tokens in environment files, container images or source control. Use a workload role and a managed secret/identity provider.
+
+## JWT contract
+
+The API accepts signed JWT bearer tokens verified against the configured remote JWKS. It restricts accepted algorithms to RS256 and ES256 and validates issuer, audience and signature. Required claims:
+
+- `sub`: registered client application subject.
+- `tenant_id`: opaque tenant identifier issued by the trusted identity provider.
+- `scope` or `scp`: one or more scopes.
+
+Supported scopes:
+- `mis.records.read`
+- `mis.records.write`
+
+The API never trusts a tenant ID in a body, query parameter or client-controlled tenant header. The tenant comes only from the verified JWT.
+
+## Local run
+
+```sh
+npm install
+npm run typecheck
+npm test
+npm run build
+cp .env.example .env
+# Configure the issuer settings and AWS workload credentials securely.
+npm start
+```
+
+## Container
+
+```sh
+docker build -t metadusk-mis-api .
+docker run --rm -p 8080:8080 --env-file .env metadusk-mis-api
+```
+
+Production deployments should inject configuration from the platform's secret/configuration manager and attach a dedicated workload role. Do not bake `.env` into the image.
+
+## API examples
+
+Create a record:
+
+```sh
+curl -X POST "$MIS_API_URL/v1/identities/identity_0001/records" \
+  -H "Authorization: Bearer $MIS_ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"recordType":"CONTACT_PROFILE","schemaVersion":1,"data":{"displayName":"Example"}}'
+```
+
+Read a record:
+
+```sh
+curl "$MIS_API_URL/v1/identities/identity_0001/records/$MIS_RECORD_ID" \
+  -H "Authorization: Bearer $MIS_ACCESS_TOKEN"
+```
+
+Updates and deletes require `If-Match` with the current integer record version. A stale version receives HTTP 409.
+
+## Operational notes and limitations
+
+- `/healthz` is an unauthenticated liveness endpoint and does not prove DynamoDB readiness.
+- The current process-local IP rate limiter is a basic single-instance guard, not a distributed production quota system. Enforce production quotas at the API gateway/WAF or a shared rate-limit store.
+- Audit events are structured JSON written to stdout; production log collection must forward and retain this stream with access controls and retention.
+- No client credential issuance, tenant provisioning, API gateway, billing or production deployment is created by this code.
+- Do not expose the API publicly until a production machine-identity issuer is configured, IAM is attached, distributed throttling and audit retention are enabled, and security tests are reviewed.
