@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { createMisInternalControlPlaneServer } from "../src/internal-control-plane-server.js";
+import { GetCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { DynamoDbLifecyclePolicyControlPlane } from "../src/lifecycle-policy-control-plane.js";
 import {
   TenantControlPlaneService,
   TenantConflictError,
@@ -118,4 +121,75 @@ test("MCS tenant endpoint rejects unknown input fields", async (t) => {
     body: JSON.stringify({ displayName: "Example Org", region: "eu-north-1", retentionDays: 365, tenantId: "attacker-controlled" }),
   });
   assert.equal(response.status, 400);
+});
+
+test("private MCS API submits lifecycle policy and enforces independent approval", async (t) => {
+  const commands: unknown[] = [];
+  const client = {
+    async send(command: unknown) {
+      commands.push(command);
+      if (command instanceof GetCommand) {
+        return { Item: {
+          entityType: "MIS_LIFECYCLE_POLICY", tenantId,
+          identityId: "identity_0001", recordId: "record_0001",
+          legalHold: false, archivalApproved: true, containsRawIdentityDocument: false,
+          retentionExpiresAt: "2030-12-31T00:00:00.000Z",
+          approvalStatus: "PENDING", version: 1,
+          createdBy: "mcs_policy_manager", createdAt: "2026-12-13T00:00:00.000Z",
+        } };
+      }
+      if (command instanceof TransactWriteCommand) return {};
+      throw new Error("Unexpected command");
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const lifecyclePolicies = new DynamoDbLifecyclePolicyControlPlane(client);
+  const server = createMisInternalControlPlaneServer({
+    tenants: new TenantControlPlaneService(new MemoryTenantRepository()),
+    lifecyclePolicies,
+    verifyMcsToken: async (token) => {
+      if (token === "policy-manager") return {
+        sub: "mcs_policy_manager",
+        scope: "mcs.mis.tenants.manage mcs.mis.lifecycle.policies.manage mcs.mis.lifecycle.policies.approve",
+      };
+      if (token === "policy-approver") return {
+        sub: "mcs_policy_approver",
+        scope: "mcs.mis.tenants.manage mcs.mis.lifecycle.policies.approve",
+      };
+      throw new Error("invalid token");
+    },
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address() as AddressInfo;
+  const base = `http://127.0.0.1:${address.port}/internal/v1/tenants/${tenantId}/identities/identity_0001/records/record_0001/lifecycle-policy`;
+
+  const submitted = await fetch(base, {
+    method: "POST",
+    headers: { authorization: "Bearer policy-manager", "content-type": "application/json" },
+    body: JSON.stringify({
+      legalHold: false, archivalApproved: true, containsRawIdentityDocument: false,
+      retentionExpiresAt: "2030-12-31T00:00:00.000Z",
+    }),
+  });
+  assert.equal(submitted.status, 201);
+  assert.equal((await submitted.json() as { policy: { approvalStatus: string } }).policy.approvalStatus, "PENDING");
+
+  const selfApproval = await fetch(base + "/approve", {
+    method: "POST",
+    headers: { authorization: "Bearer policy-manager", "content-type": "application/json" },
+    body: JSON.stringify({ expectedVersion: 1 }),
+  });
+  assert.equal(selfApproval.status, 403);
+
+  const approved = await fetch(base + "/approve", {
+    method: "POST",
+    headers: { authorization: "Bearer policy-approver", "content-type": "application/json" },
+    body: JSON.stringify({ expectedVersion: 1 }),
+  });
+  assert.equal(approved.status, 200);
+  const policy = (await approved.json() as { policy: { approvalStatus: string; approvedBy: string } }).policy;
+  assert.equal(policy.approvalStatus, "APPROVED");
+  assert.equal(policy.approvedBy, "mcs_policy_approver");
+  assert.equal(commands.filter((command) => command instanceof TransactWriteCommand).length, 2);
 });
