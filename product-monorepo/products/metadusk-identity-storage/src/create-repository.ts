@@ -4,6 +4,7 @@ import { createMisInternalControlPlaneServer } from "./internal-control-plane-se
 import { S3Client } from "@aws-sdk/client-s3";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbIdentityRecordRepository } from "./dynamodb-identity-record-repository.js";
+import { DynamoDbArchivedRecordRepository } from "./dynamodb-archived-record.js";
 import { DynamoDbTenantMetadataRepository, TenantControlPlaneService } from "./tenant-control-plane.js";
 import { DynamoDbUsageRepository } from "./usage-metering.js";
 import { DynamoDbUsageOutboxRepository, UsageOutboxRunner, type UsageEventSink } from "./usage-outbox.js";
@@ -41,8 +42,23 @@ function requiredTableName(): string {
  * provider chain (for example, an attached workload role).
  */
 export function createIdentityRecordRepository() {
+  const client = createDocumentClient();
+  const tableName = requiredTableName();
   const warmTableName = process.env.MIS_WARM_IDENTITY_RECORDS_TABLE;
-  return new DynamoDbIdentityRecordRepository(createDocumentClient(), requiredTableName(), warmTableName);
+  const archiveBucket = process.env.MIS_ARCHIVE_BUCKET;
+  const archiveKmsKeyId = process.env.MIS_ARCHIVE_KMS_KEY_ID;
+  if (Boolean(archiveBucket) !== Boolean(archiveKmsKeyId)) {
+    throw new Error("MIS_ARCHIVE_BUCKET and MIS_ARCHIVE_KMS_KEY_ID must be configured together.");
+  }
+  const archivedRecords = archiveBucket && archiveKmsKeyId
+    ? new DynamoDbArchivedRecordRepository(
+        client,
+        tableName,
+        new DynamoDbArchiveManifestRepository(client, tableName),
+        createS3GlacierArchiveObjectStore(),
+      )
+    : undefined;
+  return new DynamoDbIdentityRecordRepository(client, tableName, warmTableName, archivedRecords);
 }
 
 /**
