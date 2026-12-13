@@ -6,6 +6,7 @@ import {
   TenantControlPlaneService,
   TenantNotFoundError,
   type ProvisionTenantInput,
+  type TenantAuditEvent,
   type TenantStatus,
 } from "./tenant-control-plane.js";
 
@@ -65,11 +66,36 @@ function statusFor(error: unknown): number {
  * customer API listener. Deploy it behind private networking and MCS workload
  * identity; the verifier uses a distinct issuer/audience/JWKS configuration.
  */
+async function emitAudit(options: {
+  readonly audit?: (event: {
+    readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read";
+    readonly actorId: string;
+    readonly tenantId: string;
+    readonly timestamp: string;
+  }) => Promise<void>;
+}, event: {
+  readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read";
+  readonly actorId: string;
+  readonly tenantId: string;
+  readonly timestamp: string;
+}): Promise<void> {
+  try {
+    await options.audit?.(event);
+  } catch (error) {
+    // Tenant metadata and its audit event are committed atomically by the repository.
+    // This optional forwarder must not turn a successful mutation into an ambiguous 500.
+    process.stderr.write(JSON.stringify({
+      level: "error", component: "mis-internal-control-plane-audit-forwarder",
+      error: error instanceof Error ? error.message : "unknown",
+    }) + "\n");
+  }
+}
+
 export function createMisInternalControlPlaneServer(options: {
   readonly tenants: TenantControlPlaneService;
   readonly verifyMcsToken: TokenVerifier;
   readonly audit?: (event: {
-    readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed";
+    readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read";
     readonly actorId: string;
     readonly tenantId: string;
     readonly timestamp: string;
@@ -84,7 +110,7 @@ export function createMisInternalControlPlaneServer(options: {
           "displayName", "region", "retentionDays", "storageLimitBytes", "monthlyRequestLimit",
         ]) as unknown as ProvisionTenantInput;
         const tenant = await options.tenants.provision(context, body);
-        await options.audit?.({
+        await emitAudit(options, {
           action: "tenant.provisioned", actorId: context.actorId,
           tenantId: tenant.tenantId, timestamp: new Date().toISOString(),
         });
@@ -109,6 +135,24 @@ export function createMisInternalControlPlaneServer(options: {
           tenantId, timestamp: new Date().toISOString(),
         });
         respond(response, 200, { tenant });
+        return;
+      }
+
+      const auditMatch = url.pathname.match(/^\/internal\/v1\/tenants\/([^/]+)\/audit$/);
+      if (request.method === "GET" && auditMatch) {
+        const tenantId = decodeURIComponent(auditMatch[1] ?? "");
+        if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
+        const rawLimit = url.searchParams.get("limit");
+        const limit = rawLimit === null ? 25 : Number(rawLimit);
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+          throw Object.assign(new Error("limit must be between 1 and 100."), { statusCode: 400 });
+        }
+        const events: readonly TenantAuditEvent[] = await options.tenants.listAudit(context, tenantId, limit);
+        await emitAudit(options, {
+          action: "tenant.audit_read", actorId: context.actorId,
+          tenantId, timestamp: new Date().toISOString(),
+        });
+        respond(response, 200, { events });
         return;
       }
 
