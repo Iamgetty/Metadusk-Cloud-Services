@@ -9,6 +9,12 @@ import {
   type TenantAuditEvent,
   type TenantStatus,
 } from "./tenant-control-plane.js";
+import {
+  DynamoDbLifecyclePolicyControlPlane,
+  LifecyclePolicyAuthorizationError,
+  LifecyclePolicyConflictError,
+  type SubmitLifecyclePolicyInput,
+} from "./lifecycle-policy-control-plane.js";
 
 const MAX_BODY_BYTES = 16 * 1024;
 const TENANT_ID = /^tnt_[A-Za-z0-9_-]{16,80}$/;
@@ -55,7 +61,8 @@ function statusFor(error: unknown): number {
   if (error instanceof AuthenticationError) return 401;
   if (error instanceof TenantAuthorizationError) return 403;
   if (error instanceof TenantNotFoundError) return 404;
-  if (error instanceof TenantConflictError) return 409;
+  if (error instanceof TenantConflictError || error instanceof LifecyclePolicyConflictError) return 409;
+  if (error instanceof LifecyclePolicyAuthorizationError) return 403;
   if (error && typeof error === "object" && "statusCode" in error && typeof error.statusCode === "number") return error.statusCode;
   if (error instanceof Error && /must |is invalid|between /.test(error.message)) return 400;
   return 500;
@@ -94,6 +101,7 @@ async function emitAudit(options: {
 export function createMisInternalControlPlaneServer(options: {
   readonly tenants: TenantControlPlaneService;
   readonly verifyMcsToken: TokenVerifier;
+  readonly lifecyclePolicies?: DynamoDbLifecyclePolicyControlPlane;
   readonly audit?: (event: {
     readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read";
     readonly actorId: string;
@@ -135,6 +143,41 @@ export function createMisInternalControlPlaneServer(options: {
           tenantId, timestamp: new Date().toISOString(),
         });
         respond(response, 200, { tenant });
+        return;
+      }
+
+      const lifecyclePolicyMatch = url.pathname.match(
+        /^\/internal\/v1\/tenants\/([^/]+)\/identities\/([^/]+)\/records\/([^/]+)\/lifecycle-policy(\/approve)?$/,
+      );
+      if (request.method === "POST" && lifecyclePolicyMatch) {
+        if (!options.lifecyclePolicies) {
+          respond(response, 503, { error: "lifecycle_policy_control_plane_unavailable" });
+          return;
+        }
+        const tenantId = decodeURIComponent(lifecyclePolicyMatch[1] ?? "");
+        const identityId = decodeURIComponent(lifecyclePolicyMatch[2] ?? "");
+        const recordId = decodeURIComponent(lifecyclePolicyMatch[3] ?? "");
+        if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
+        const policyContext = { tenantId, subjectId: context.actorId, scopes: context.scopes };
+        if (lifecyclePolicyMatch[4] === "/approve") {
+          const body = exactObject(await readBody(request), ["expectedVersion"]);
+          if (!Number.isSafeInteger(body.expectedVersion) || Number(body.expectedVersion) < 1) {
+            throw Object.assign(new Error("A positive expectedVersion is required."), { statusCode: 400 });
+          }
+          const policy = await options.lifecyclePolicies.approve(policyContext, {
+            identityId, recordId, expectedVersion: Number(body.expectedVersion),
+          });
+          respond(response, 200, { policy });
+          return;
+        }
+        const body = exactObject(await readBody(request), [
+          "legalHold", "archivalApproved", "containsRawIdentityDocument",
+          "retentionExpiresAt", "expectedVersion",
+        ]) as unknown as SubmitLifecyclePolicyInput;
+        const policy = await options.lifecyclePolicies.submit(policyContext, {
+          ...body, identityId, recordId,
+        });
+        respond(response, 201, { policy });
         return;
       }
 
