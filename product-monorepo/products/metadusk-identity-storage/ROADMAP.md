@@ -26,12 +26,14 @@ The following is present on the current MIS implementation branch and has automa
 - Cursor-paginated identity record listing using DynamoDB `Query`; no table Scan or GSI.
 - Internal tenant metadata/lifecycle service with versioned transitions and MCS-only authorization boundary; not exposed as a public admin route.
 - Atomic storage-byte quota admission on create/update/delete transactions.
-- Usage event and monthly aggregate primitives; public API emits events for successful create/read/list/update/delete.
-- Reporting-only usage metering reliability boundary is documented; ledger failures can leave gaps.
+- Atomic monthly request admission: one DynamoDB transaction writes a durable PENDING usage event, checks ACTIVE tenant metadata and increments the UTC monthly counter under the tenant's configured request limit.
+- Public API admits create/read/list/update/delete requests before invoking record operations; the usage ledger fails closed if admission cannot be committed.
+- Stable X-Request-ID idempotency prevents duplicate admission and rejects replay rather than re-executing the operation; response replay is not yet implemented.
+- Tenant provisioning supports an MCS-assigned monthlyRequestLimit; null means unlimited.
 - Suspended-tenant storage reconciliation primitive with dry-run/apply, MCS-verified identity inventory, Query-only traversal and conditional aggregate replacement.
 - Node container, non-root runtime, CI typecheck/build/test workflow and client/operations documentation.
 
-**Latest recorded verification at roadmap creation:** CI run #40 passed on commit `c9a87cb4cad9c0c7107e5064e503a1b9c8ebac5a`. Subsequent focused tenant-isolation/authentication tests passed in CI run #45; CI run #46 is validating the added storage-quota update-growth tests. CI evidence is branch-level only, not production qualification.
+**Latest recorded verification:** CI run #54 passed on commit `2606b6e58405c64cdfd74b848ad3b1d559f8f287` (type-check, production build and full tests). The subsequent documentation-only OpenAPI/client/tenant-control updates are awaiting their own CI run. CI evidence is branch-level only, not production qualification.
 
 **PR sequence:** [PR #5 — canonical product workspace](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/5) is open against `main`; [PR #6 — core implementation](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/6) is open and stacked on PR #5. Neither is merged. Keep this dependency order; do not merge or deploy without explicit approval.
 
@@ -81,15 +83,17 @@ The following is present on the current MIS implementation branch and has automa
 **Exit gate:** an authorised MCS operator can onboard and manage a tenant end-to-end without manual database edits or customer-controlled tenant identifiers.
 
 ### Phase 3 — Usage metering, quotas and reconciliation
-**Status: Foundation implemented; production-grade accounting and request admission outstanding.**
+**Status: Atomic request admission implemented on PR #6 branch; downstream delivery and reconciliation outstanding.**
 
 - [x] Define usage events, monthly aggregates and storage-byte accounting.
 - [x] Couple storage byte changes atomically to record create/update/delete.
-- [x] Wire best-effort reporting events to all five successful public API operations.
+- [x] Move all five public record operations to pre-operation request admission; authenticated, supported requests are counted even if the later record operation fails.
 - [x] Add suspended-tenant storage reconciliation with dry-run/apply and verified identity inventory.
-- [ ] Replace best-effort post-operation metering with a durable transactional outbox or equivalent design so successful operations cannot silently miss usage events.
-- [ ] Define request-count semantics (billable/admitted request versus successful operation), retry identity and idempotency guarantees.
-- [ ] Implement atomic monthly request quota admission under concurrency, with explicit limit behavior and safe month-boundary handling.
+- [x] Replace best-effort post-operation metering with a transactional durable usage event and monthly counter admission; the API fails closed if admission cannot be committed.
+- [x] Define request-count semantics as authenticated, admitted requests, UTC month boundaries, stable request IDs and duplicate rejection.
+- [x] Implement atomic monthly request quota admission under concurrency using a conditional counter update in the same transaction as the durable event.
+- [ ] Implement response replay or a recoverable request state machine for retries after admission but before operation completion.
+- [ ] Build downstream pending-event consumers with idempotent delivery, retry/backoff and dead-letter handling.
 - [ ] Add reconciliation for usage events/monthly counters and operational drift alerts.
 - [ ] Add tenant usage reporting API/internal operator view with privacy-safe aggregates.
 - [ ] Define included allowances, overage behavior, suspension thresholds and customer-visible quota errors. No billing charges are included without a separately approved commercial design.
@@ -155,12 +159,11 @@ The following is present on the current MIS implementation branch and has automa
 Work in this order; avoid jumping ahead to billing or launch:
 
 1. Continue the focused review of PR #6; tenant namespace mismatch is fixed and service-level isolation tests pass. Keep PR #5 → PR #6 dependency intact.
-2. Expand cross-tenant and DynamoDB transaction tests, including update growth/shrink, quota rejection, delete accounting and stale-version races.
-3. Design and implement durable usage delivery (transactional outbox or equivalent) before hard monthly request quotas.
-4. Implement atomic request quota admission and usage reconciliation.
-5. Implement the authenticated MCS operator workflow and organisation/application onboarding contracts.
-6. Implement retention, export and deletion workflows.
-7. Only then undertake production infrastructure, security qualification, SDKs and launch readiness.
+2. Complete cross-tenant HTTP tests and DynamoDB integration qualification, including concurrent monthly admission and stale metadata/version races.
+3. Implement downstream pending-event consumers, response replay/recovery semantics and usage-counter reconciliation.
+4. Build the authenticated MCS operator workflow and organisation/application onboarding contracts.
+5. Implement retention, export and deletion workflows.
+6. Only then undertake production infrastructure, security qualification, SDKs and launch readiness.
 
 ## Explicitly out of scope until separately approved
 
