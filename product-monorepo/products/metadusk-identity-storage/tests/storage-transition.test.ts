@@ -168,7 +168,10 @@ function fakeLedger(initialStage: LifecycleOperationStage = "REQUESTED", busy = 
     async create() {
       return { stage, ...(digest === undefined ? {} : { digest }), ...(destinationRef === undefined ? {} : { destinationRef }) };
     },
-    async claim() {
+    async claim(): Promise<{
+      operation: { readonly stage: LifecycleOperationStage; readonly digest?: string; readonly destinationRef?: string };
+      leaseId: string;
+    } | null> {
       if (busy || leased || stage === "COMPLETED") return null;
       leased = true;
       return { operation: { stage, ...(digest === undefined ? {} : { digest }), ...(destinationRef === undefined ? {} : { destinationRef }) }, leaseId: "ledger_lease" };
