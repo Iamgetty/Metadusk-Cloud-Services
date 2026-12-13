@@ -53,3 +53,8 @@ export function createLifecycleOperationLedger() {
 export function createUsageOutboxRepository() {
   return new DynamoDbUsageOutboxRepository(createDocumentClient(), requiredTableName());
 }
+
+/** Creates the tenant-scoped record activity tracker used by lifecycle policies. */
+export function createRecordActivityTracker() {
+  return new DynamoDbRecordActivityTracker(createDocumentClient(), requiredTableName());
+}
