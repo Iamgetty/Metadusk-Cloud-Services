@@ -78,3 +78,47 @@ test("millisecond precision prevents same-second activity from moving backwards"
   await tracker.recordActivity({ ...activity, occurredAt: "2026-12-13T00:00:00.100Z" });
   assert.equal(fake.stored()?.lastActivityAt, "2026-12-13T00:00:00.900Z");
 });
+
+
+test("backfill activity write transaction checks suspended tenant version atomically", async () => {
+  const commands: Array<{ name: string; input: Record<string, unknown> }> = [];
+  const client = {
+    async send(command: { constructor: { name: string }; input: Record<string, unknown> }) {
+      commands.push({ name: command.constructor.name, input: command.input });
+      return {};
+    },
+  };
+  const tracker = new DynamoDbRecordActivityTracker(client as unknown as DynamoDBDocumentClient, "mis-table");
+  await tracker.recordActivityForSuspendedTenant(activity, 7);
+  assert.equal(commands[0]?.name, "TransactWriteCommand");
+  const items = commands[0]?.input.TransactItems as Array<Record<string, unknown>>;
+  assert.equal(items.length, 2);
+  const condition = items[0]?.ConditionCheck as Record<string, unknown>;
+  assert.equal(condition.ConditionExpression, "#status = :suspended AND #version = :tenantVersion");
+  assert.equal(
+    (condition.ExpressionAttributeValues as Record<string, unknown>)[":tenantVersion"],
+    7,
+  );
+  const update = items[1]?.Update as Record<string, unknown>;
+  assert.match(String(update.ConditionExpression), /lastActivityAtEpochMs/);
+});
+
+test("backfill transaction fails if tenant state or metadata version changed", async () => {
+  const client = {
+    async send(command: { constructor: { name: string }; input: Record<string, unknown> }) {
+      if (command.constructor.name === "TransactWriteCommand") {
+        const error = new Error("transaction cancelled");
+        error.name = "TransactionCanceledException";
+        throw error;
+      }
+      const key = command.input.Key as Record<string, unknown>;
+      if (key.SK === "METADATA") return { Item: { status: "ACTIVE", version: 8 } };
+      return { Item: undefined };
+    },
+  };
+  const tracker = new DynamoDbRecordActivityTracker(client as unknown as DynamoDBDocumentClient, "mis-table");
+  await assert.rejects(
+    tracker.recordActivityForSuspendedTenant(activity, 7),
+    /Tenant status or version changed/,
+  );
+});
