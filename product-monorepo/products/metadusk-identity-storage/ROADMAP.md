@@ -34,7 +34,7 @@ The following is present on the current MIS implementation branch and has automa
 - Leased usage outbox worker primitive: tenant-partition Query pagination, conditional processing leases, crash lease recovery, at-least-once delivery contract, exponential retry scheduling and bounded DEAD_LETTER terminal state. A concrete downstream sink and scheduler are not configured.
 - Node container, non-root runtime, CI typecheck/build/test workflow and client/operations documentation.
 
-**Latest recorded verification:** CI run #58 passed on commit `30956d0b3a6e7191826bf404c5873d4a7e800149` (type-check, production build and full tests), including the OpenAPI/client/tenant-control documentation updates. CI evidence is branch-level only, not production qualification.
+**Latest recorded verification:** CI run #75 passed on commit `1168bba56e16b1e1321ef9df265881271f97d581` (type-check, production build and full tests), including the leased usage outbox worker and its retry/dead-letter tests. CI evidence is branch-level only, not production qualification.
 
 **PR sequence:** [PR #5 — canonical product workspace](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/5) is open against `main`; [PR #6 — core implementation](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/6) is open and stacked on PR #5. Neither is merged. Keep this dependency order; do not merge or deploy without explicit approval.
 
@@ -84,7 +84,7 @@ The following is present on the current MIS implementation branch and has automa
 **Exit gate:** an authorised MCS operator can onboard and manage a tenant end-to-end without manual database edits or customer-controlled tenant identifiers.
 
 ### Phase 3 — Usage metering, quotas and reconciliation
-**Status: Atomic request admission implemented on PR #6 branch; downstream delivery and reconciliation outstanding.**
+**Status: Atomic request admission and leased outbox worker primitive implemented on PR #6 branch; sink/scheduler integration and reconciliation outstanding.**
 
 - [x] Define usage events, monthly aggregates and storage-byte accounting.
 - [x] Couple storage byte changes atomically to record create/update/delete.
