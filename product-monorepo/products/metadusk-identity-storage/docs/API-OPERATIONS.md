@@ -75,8 +75,11 @@ The internal server is created with `createInternalControlPlaneServer()` and is 
 - `POST /internal/v1/tenants`
 - `GET /internal/v1/tenants/{tenantId}`
 - `PATCH /internal/v1/tenants/{tenantId}/status`
+- `GET /internal/v1/tenants/{tenantId}/audit?limit=25`
+- `POST /internal/v1/tenants/{tenantId}/identities/{identityId}/records/{recordId}/lifecycle-policy`
+- `POST /internal/v1/tenants/{tenantId}/identities/{identityId}/records/{recordId}/lifecycle-policy/approve`
 
-It uses a separate MCS JWT verifier and the `mcs.mis.tenants.manage` scope. Tenant activation additionally requires `mcs.mis.tenants.approve` and an approver different from the creator. Run it as a separate service behind private networking; never bind it to the public customer listener. See [Tenant Control Plane](TENANT-CONTROL-PLANE.md) and [Tenant Onboarding Runbook](TENANT-ONBOARDING-RUNBOOK.md).
+It uses a separate MCS JWT verifier. Tenant management requires `mcs.mis.tenants.manage`; activation additionally requires `mcs.mis.tenants.approve` and an approver different from the creator. Tenant metadata changes and versioned audit events are committed in one DynamoDB transaction. Lifecycle policy submission/approval uses `mcs.mis.lifecycle.policies.manage` and `mcs.mis.lifecycle.policies.approve`, with two-person approval and transactional policy audit records. Run it as a separate service behind private networking; never bind it to the public customer listener. See [Tenant Control Plane](TENANT-CONTROL-PLANE.md) and [Tenant Onboarding Runbook](TENANT-ONBOARDING-RUNBOOK.md).
 
 ## Worker boundaries
 
