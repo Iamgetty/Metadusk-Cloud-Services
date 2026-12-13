@@ -8,6 +8,10 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts"
   },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.900.0",
+    "@aws-sdk/lib-dynamodb": "^3.900.0"
+  },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "tsx": "^4.20.0",
