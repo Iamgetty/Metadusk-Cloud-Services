@@ -293,3 +293,11 @@ Implemented on the current PR #6 branch:
 - Added tests for dry-run, apply, tenant suspension, attestation, completeness, unknown records, invalid/future timestamps and duplicates.
 
 **Operational caveat:** MCS must keep the tenant suspended until the job completes and is reviewed. Tenant status and activity marker writes are not yet guarded by a single cross-item transaction; the operator workflow must prevent concurrent resume. No records are archived or deleted by this backfill.
+
+
+### Atomic tenant-state guard for activity backfill
+
+- Added `recordActivityForSuspendedTenant()` to the DynamoDB activity tracker.
+- Each backfill marker write now uses one DynamoDB transaction containing a condition check for tenant `SUSPENDED` status and the exact metadata version, plus the monotonic activity-marker update.
+- A concurrent tenant resume or metadata version change cancels the marker write; the backfill service also rechecks tenant metadata between writes and stops on drift.
+- Updated the backfill operational documentation and tests to reflect the stronger guard.
