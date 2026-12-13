@@ -146,7 +146,7 @@ export function createMisInternalControlPlaneServer(options: {
         return;
       }
 
-      const organisationReviewMatch = url.pathname.match(/^\/internal\/v1\/organisation-reviews\/([^/]+)(?:\/(decision|resubmit))?$/);
+      const organisationReviewMatch = url.pathname.match(/^\/internal\/v1\/organisation-reviews\/([^/]+)(?:\/(decision|resubmit|provision))?$/);
       if (organisationReviewMatch && request.method === "GET" && !organisationReviewMatch[2]) {
         if (!options.organisationReviews) {
           respond(response, 503, { error: "organisation_review_unavailable" });
@@ -176,6 +176,22 @@ export function createMisInternalControlPlaneServer(options: {
           intake as unknown as OrganisationReviewIntake,
         );
         respond(response, 200, { review });
+        return;
+      }
+      if (organisationReviewMatch && request.method === "POST" && organisationReviewMatch[2] === "provision") {
+        if (!options.organisationReviews) {
+          respond(response, 503, { error: "organisation_review_unavailable" });
+          return;
+        }
+        const body = exactObject(await readBody(request), ["expectedVersion"]);
+        if (!Number.isSafeInteger(body.expectedVersion) || Number(body.expectedVersion) < 1) {
+          throw Object.assign(new Error("A positive expectedVersion is required."), { statusCode: 400 });
+        }
+        const result = await options.organisationReviews.provisionApproved(
+          context, decodeURIComponent(organisationReviewMatch[1] ?? ""), Number(body.expectedVersion),
+        );
+        response.setHeader("location", "/internal/v1/tenants/" + encodeURIComponent(result.tenant.tenantId));
+        respond(response, 201, result);
         return;
       }
       if (organisationReviewMatch && request.method === "POST" && organisationReviewMatch[2] === "decision") {
