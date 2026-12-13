@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { QueryCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { MeteredOperation, UsageEvent } from "./usage-metering.js";
+import type { McsOperatorContext } from "./auth.js";
 
 export interface PendingUsageEvent extends UsageEvent {
   readonly month: string;
@@ -110,6 +111,49 @@ export class DynamoDbUsageOutboxRepository implements UsageOutboxRepository {
     }
   }
 
+  async replayDeadLetter(tenantId: string, eventId: string, actorId: string): Promise<boolean> {
+    assertTenantId(tenantId);
+    assertEventId(eventId);
+    if (!actorId.trim() || actorId.length > 128) throw new Error("MCS replay actor is invalid.");
+    const replayedAt = new Date().toISOString();
+    const auditId = randomUUID();
+    try {
+      await this.client.send(new TransactWriteCommand({
+        TransactItems: [
+          {
+            Update: {
+              TableName: this.tableName,
+              Key: { PK: `TENANT#${tenantId}`, SK: `USAGE_EVENT#${eventId}` },
+              UpdateExpression: "SET #deliveryStatus = :pending, attempts = :zero, replayedAt = :replayedAt, replayedBy = :actor ADD replayCount :one REMOVE leaseId, leaseUntil, nextAttemptAt, lastError",
+              ConditionExpression: "#deliveryStatus = :deadLetter",
+              ExpressionAttributeNames: { "#deliveryStatus": "deliveryStatus" },
+              ExpressionAttributeValues: {
+                ":pending": "PENDING", ":deadLetter": "DEAD_LETTER", ":zero": 0,
+                ":replayedAt": replayedAt, ":actor": actorId, ":one": 1,
+              },
+            },
+          },
+          {
+            Put: {
+              TableName: this.tableName,
+              Item: {
+                PK: `TENANT#${tenantId}`,
+                SK: `USAGE_DEAD_LETTER_REPLAY#${eventId}#${auditId}`,
+                entityType: "MIS_USAGE_DEAD_LETTER_REPLAY",
+                tenantId, eventId, replayedBy: actorId, replayedAt,
+              },
+              ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+            },
+          },
+        ],
+      }));
+      return true;
+    } catch (error) {
+      if (error instanceof Error && error.name === "TransactionCanceledException") return false;
+      throw error;
+    }
+  }
+
   async releaseForRetry(tenantId: string, eventId: string, leaseId: string, failedAt: string, retryAt: string, deadLetter: boolean): Promise<boolean> {
     assertTenantId(tenantId); assertEventId(eventId);
     try {
@@ -126,6 +170,18 @@ export class DynamoDbUsageOutboxRepository implements UsageOutboxRepository {
       if (error instanceof Error && error.name === "ConditionalCheckFailedException") return false;
       throw error;
     }
+  }
+}
+
+/** MCS-only dead-letter replay; every replay is transactionally audited. */
+export class UsageDeadLetterReplayService {
+  constructor(private readonly repository: Pick<DynamoDbUsageOutboxRepository, "replayDeadLetter">) {}
+
+  async replay(context: McsOperatorContext, tenantId: string, eventId: string): Promise<{ replayed: boolean }> {
+    if (!context?.actorId || !context.scopes.includes("mcs.mis.usage.deadletter.replay")) {
+      throw new Error("MCS usage dead-letter replay scope is required.");
+    }
+    return { replayed: await this.repository.replayDeadLetter(tenantId, eventId, context.actorId) };
   }
 }
 
