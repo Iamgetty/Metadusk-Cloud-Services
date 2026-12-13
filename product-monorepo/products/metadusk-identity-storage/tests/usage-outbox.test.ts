@@ -34,7 +34,7 @@ test("queries only the tenant usage-event partition and paginates until it finds
   const first = commands[0] as QueryCommand;
   assert.match(first.input.KeyConditionExpression ?? "", /begins_with\(SK/);
   assert.equal(first.input.ExpressionAttributeValues?.[":pk"], `TENANT#${tenantId}`);
-  assert.equal(first.input.FilterExpression?.includes("PENDING"), true);
+  assert.equal(first.input.FilterExpression?.includes(":pending"), true);
   assert.equal(first.input.ExclusiveStartKey, undefined);
   const second = commands[1] as QueryCommand;
   assert.ok(second.input.ExclusiveStartKey);
