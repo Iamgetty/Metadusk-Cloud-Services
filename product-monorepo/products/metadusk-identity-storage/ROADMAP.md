@@ -301,3 +301,14 @@ Implemented on the current PR #6 branch:
 - Each backfill marker write now uses one DynamoDB transaction containing a condition check for tenant `SUSPENDED` status and the exact metadata version, plus the monotonic activity-marker update.
 - A concurrent tenant resume or metadata version change cancels the marker write; the backfill service also rechecks tenant metadata between writes and stops on drift.
 - Updated the backfill operational documentation and tests to reflect the stronger guard.
+
+
+### MCS lifecycle policy metadata resolver
+
+- Added `src/lifecycle-policy-resolver.ts` and `createLifecyclePolicyMetadataResolver()`.
+- Performs strongly consistent tenant-partition `Get` for per-record policy metadata.
+- Requires exact tenant/identity/record ownership, APPROVED state, approver, valid approval timestamp, positive policy version and complete policy flags.
+- Calculates retention expiry from explicit `retentionExpiresAt`; malformed, pending, missing or mismatched policy records fail closed.
+- Added resolver tests for approved policies, expiry, missing/pending state, ownership mismatch, malformed timestamps and invalid versions.
+
+**Remaining:** MCS lifecycle policy authoring/approval workflow, operator authorization and audit trail are not yet implemented. Resolver is read-only; no policy record can be approved by a customer-facing route.
