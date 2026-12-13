@@ -1,0 +1,174 @@
+# Metadusk Identity Storage (MIS) — Product Roadmap
+
+**Product owner:** Metadusk Inc.  
+**Engineering and operations:** Metadusk Cloud Services (MCS)  
+**Canonical workspace:** `product-monorepo/products/metadusk-identity-storage/`  
+**Roadmap status:** Living engineering plan; implementation evidence is tracked in code, tests and linked pull requests.  
+**Release status:** Early implementation. Not production-ready and not commercially available.
+
+This roadmap is the working source of truth for sequencing MIS delivery. A phase is not complete because a document or interface exists: completion requires implementation, automated tests, security review, operational evidence and an explicit release decision.
+
+## Product boundaries — non-negotiable
+
+MIS is managed, multi-tenant storage for approved identity-related records and metadata. MCS owns engineering, operations, availability, pricing, support and lifecycle. MIVC may integrate through optional, explicit, versioned provider contracts; MIS must not become mandatory to MIVC.
+
+MIS does not provide IAM, authentication, identity-provider issuance, KYC/AML decisions or trust decisions. DII and MTS remain separate. MIS must never store passwords/hashes, MFA or recovery secrets, private signing keys, access/session tokens or equivalent authentication secrets. Raw identity documents require a separately approved object-storage design with scanning, encryption, access controls and retention.
+
+All customer access is through a versioned HTTPS API/SDK. Customers never receive direct DynamoDB access or AWS credentials. Tenant identity comes only from verified server-side authentication context.
+
+## Current implementation baseline
+
+The following is present on the current MIS implementation branch and has automated coverage where noted:
+
+- Tenant-scoped record create, read, update and delete service/API.
+- JWT validation using configured HTTPS JWKS, issuer and audience checks, and RS256/ES256 allowlist.
+- Scope checks, tenant derivation from verified claims, request size limits, optimistic concurrency and conditional writes.
+- Cursor-paginated identity record listing using DynamoDB `Query`; no table Scan or GSI.
+- Internal tenant metadata/lifecycle service with versioned transitions and MCS-only authorization boundary; not exposed as a public admin route.
+- Atomic storage-byte quota admission on create/update/delete transactions.
+- Usage event and monthly aggregate primitives; public API emits events for successful create/read/list/update/delete.
+- Reporting-only usage metering reliability boundary is documented; ledger failures can leave gaps.
+- Suspended-tenant storage reconciliation primitive with dry-run/apply, MCS-verified identity inventory, Query-only traversal and conditional aggregate replacement.
+- Node container, non-root runtime, CI typecheck/build/test workflow and client/operations documentation.
+
+**Latest recorded verification:** CI run #40 passed on commit `c9a87cb4cad9c0c7107e5064e503a1b9c8ebac5a` (type-check, production build and full test suite). This is branch CI evidence, not production qualification.
+
+**PR sequence:** [PR #5 — canonical product workspace](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/5) is open against `main`; [PR #6 — core implementation](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/6) is open and stacked on PR #5. Neither is merged. Keep this dependency order; do not merge or deploy without explicit approval.
+
+## Roadmap phases
+
+### Phase 0 — Product definition and repository placement
+**Status: Implemented in open PRs; merge gate outstanding.**
+
+- [x] Define MIS purpose, owner, customer model and boundaries.
+- [x] Define data model, threat model, initial API contract and client journey.
+- [x] Establish canonical product workspace and pointer from storage capability folder.
+- [ ] Review and merge PR #5, then PR #6, in dependency order after explicit approval.
+- [ ] Reconcile any conflicting repository-level layout documentation after the PR sequence is accepted.
+
+**Exit gate:** approved canonical path and product boundary; no duplicate product implementation elsewhere.
+
+### Phase 1 — Secure record API and persistence core
+**Status: Implemented on PR #6 branch; additional security qualification required.**
+
+- [x] Implement record create/read/update/delete use cases and DynamoDB adapter.
+- [x] Add identity-scoped cursor pagination with no Scan.
+- [x] Validate input and reject prohibited authentication-secret fields.
+- [x] Verify JWT signature, issuer, audience and permitted algorithm using remote JWKS.
+- [x] Derive tenant from verified claims; enforce scopes and optimistic concurrency.
+- [x] Add API integration and authentication tests.
+- [ ] Add comprehensive cross-tenant isolation matrix (tenant A cannot read, list, update or delete tenant B records).
+- [ ] Validate DynamoDB transaction/expression behavior against an isolated AWS test environment after approval; unit fakes alone are not AWS integration proof.
+- [ ] Review key rotation, JWKS cache/refresh behavior, token expiry/clock skew, request correlation and distributed throttling.
+- [ ] Validate OpenAPI contract against actual server behavior, including error responses and pagination.
+
+**Exit gate:** independent security review, cross-tenant negative tests and reproducible integration evidence.
+
+### Phase 2 — Tenant control plane and onboarding
+**Status: Core lifecycle module implemented; operator workflow not implemented.**
+
+- [x] Define tenant lifecycle and metadata persistence.
+- [x] Enforce MCS-only tenant-management scope in the domain service.
+- [x] Add optimistic version transitions and lifecycle tests.
+- [ ] Define and approve MCS internal workload identity and operator authorization.
+- [ ] Build authenticated internal tenant provisioning/suspension/resume/deletion workflow; never expose it through customer JWT routes.
+- [ ] Define organisation verification, service-plan approval, region selection, retention and quota assignment.
+- [ ] Define application registration and credential issuance integration with DII or another approved machine-identity issuer. MIS must not issue credentials.
+- [ ] Add operator audit trail, approval controls, idempotency and support procedures.
+
+**Exit gate:** an authorised MCS operator can onboard and manage a tenant end-to-end without manual database edits or customer-controlled tenant identifiers.
+
+### Phase 3 — Usage metering, quotas and reconciliation
+**Status: Foundation implemented; production-grade accounting and request admission outstanding.**
+
+- [x] Define usage events, monthly aggregates and storage-byte accounting.
+- [x] Couple storage byte changes atomically to record create/update/delete.
+- [x] Wire best-effort reporting events to all five successful public API operations.
+- [x] Add suspended-tenant storage reconciliation with dry-run/apply and verified identity inventory.
+- [ ] Replace best-effort post-operation metering with a durable transactional outbox or equivalent design so successful operations cannot silently miss usage events.
+- [ ] Define request-count semantics (billable/admitted request versus successful operation), retry identity and idempotency guarantees.
+- [ ] Implement atomic monthly request quota admission under concurrency, with explicit limit behavior and safe month-boundary handling.
+- [ ] Add reconciliation for usage events/monthly counters and operational drift alerts.
+- [ ] Add tenant usage reporting API/internal operator view with privacy-safe aggregates.
+- [ ] Define included allowances, overage behavior, suspension thresholds and customer-visible quota errors. No billing charges are included without a separately approved commercial design.
+
+**Exit gate:** no silent metering gaps, duplicate counts or concurrent quota oversubscription; reconciled reports and tested quota boundaries.
+
+### Phase 4 — Retention, export, deletion and data lifecycle
+**Status: Not implemented.**
+
+- [ ] Define record-level retention classes, legal holds, tenant policy precedence and TTL semantics.
+- [ ] Implement policy evaluation and scheduled expiration without relying on DynamoDB TTL as the sole enforcement/audit mechanism.
+- [ ] Implement tenant export with pagination, integrity manifest, encryption, access audit and resumability.
+- [ ] Implement tenant deletion workflow: suspend, block writes, enumerate all partitions, export/hold where required, delete records and usage data according to policy, verify completion, then mark terminal state.
+- [ ] Define deletion grace/cancellation rules and handling of backups/replicas.
+- [ ] Add evidence reports for export/deletion and tests for partial failure/retry.
+- [ ] Keep raw identity documents outside this table until the separate object-storage architecture is approved.
+
+**Exit gate:** tested end-to-end retention/export/deletion with verifiable completion and legal-hold safeguards.
+
+### Phase 5 — Production infrastructure and security hardening
+**Status: Design notes only; no production infrastructure verified.**
+
+- [ ] Reconcile the user-reported DynamoDB table and settings against reviewed IaC; do not assume PITR, deletion protection, encryption or IAM attachment exists.
+- [ ] Define dedicated workload identity and least-privilege IAM for exact table actions.
+- [ ] Verify encryption at rest, TLS in transit, key ownership/rotation and separation of duties.
+- [ ] Implement API hosting, private networking where appropriate, WAF/API gateway, distributed throttling and health/readiness probes.
+- [ ] Centralise structured audit/security logs with access control, retention and alerting.
+- [ ] Implement backup/restore, point-in-time recovery validation, recovery objectives and restore drills.
+- [ ] Add dependency/container scanning, SBOM/provenance, secret scanning, SAST and DAST gates.
+- [ ] Add load, throttling, abuse, failure-injection and cost tests.
+- [ ] Document incident response, on-call ownership, runbooks, rollback and disaster recovery.
+- [ ] Obtain independent penetration test and remediate findings.
+
+**Exit gate:** approved architecture, verified cloud configuration, successful restore/security exercises and operational readiness sign-off.
+
+### Phase 6 — Client SDKs, support and commercial readiness
+**Status: Not implemented.**
+
+- [ ] Finalise stable versioned API and error/idempotency contract.
+- [ ] Build and publish supported server-side SDKs and sample integrations.
+- [ ] Provide sandbox/test tenant lifecycle and non-production test data.
+- [ ] Implement customer usage/support visibility and support escalation.
+- [ ] Approve service plans, pricing, quotas, data residency options, SLA/SLO and support commitments.
+- [ ] Publish onboarding, security, privacy, data-processing and service documentation.
+- [ ] Complete customer acceptance testing and provider conformance tests.
+
+**Exit gate:** an external organisation can onboard, integrate, monitor, export and request support using documented supported workflows.
+
+### Phase 7 — Controlled launch and ongoing operations
+**Status: Not started.**
+
+- [ ] Run internal pilot with synthetic/non-production data.
+- [ ] Complete production-readiness review and named operational ownership.
+- [ ] Approve launch scope, regions, tenant limits and rollback plan.
+- [ ] Launch to a limited cohort with monitored capacity, cost, latency, error and isolation metrics.
+- [ ] Expand availability only after pilot exit criteria are met.
+- [ ] Maintain version compatibility, security patching, restore drills, quota reconciliation and customer communications.
+
+**Exit gate:** explicit launch approval; passing operational and security criteria; no unresolved critical/high findings.
+
+## Immediate execution queue
+
+Work in this order; avoid jumping ahead to billing or launch:
+
+1. Finish a focused review of PR #6's latest implementation and resolve any code/test defects. Keep PR #5 → PR #6 dependency intact.
+2. Expand cross-tenant and DynamoDB transaction tests, including update growth/shrink, quota rejection, delete accounting and stale-version races.
+3. Design and implement durable usage delivery (transactional outbox or equivalent) before hard monthly request quotas.
+4. Implement atomic request quota admission and usage reconciliation.
+5. Implement the authenticated MCS operator workflow and organisation/application onboarding contracts.
+6. Implement retention, export and deletion workflows.
+7. Only then undertake production infrastructure, security qualification, SDKs and launch readiness.
+
+## Explicitly out of scope until separately approved
+
+- Creating or changing AWS resources, paid services or production infrastructure.
+- Attaching IAM policies or changing account permissions without verified workload identity and approval.
+- Deploying a public API or claiming production availability.
+- Billing/payment collection or publishing prices.
+- Storing authentication secrets or raw identity documents in the MIS DynamoDB table.
+- Making MIS mandatory to MIVC, DII or MTS.
+
+## Definition of done for every phase
+
+A phase is complete only when its code is in the canonical workspace, automated tests cover success/failure/security boundaries, CI passes on the exact commit, documentation and runbooks match behavior, operational/security dependencies are identified, and the phase exit gate is evidenced. PR merge, infrastructure provisioning and production release are separate approval decisions.
