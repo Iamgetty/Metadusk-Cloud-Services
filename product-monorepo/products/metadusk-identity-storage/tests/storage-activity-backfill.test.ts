@@ -94,7 +94,7 @@ test("apply writes only missing or newer verified baselines", async () => {
 
 test("requires tenant suspension before reading or writing baseline data", async () => {
   const h = harness("ACTIVE");
-  await assert.rejects(h.service.run({ ...baseInput, mode: "APPLY" }), /tenant to be SUSPENDED/);
+  await assert.rejects(h.service.run({ ...baseInput, mode: "APPLY" }), /versioned SUSPENDED tenant/);
   assert.equal(h.writes.length, 0);
 });
 
@@ -183,6 +183,6 @@ test("stops a backfill if the tenant resumes before a marker write", async () =>
     tracker,
     () => new Date("2026-12-13T00:00:00.000Z"),
   );
-  await assert.rejects(service.run({ ...baseInput, mode: "APPLY" }), /resumed during activity baseline backfill/);
+  await assert.rejects(service.run({ ...baseInput, mode: "APPLY" }), /status or version changed during activity baseline backfill/);
   assert.equal(writes.length, 0);
 });
