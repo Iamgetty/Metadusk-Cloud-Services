@@ -136,6 +136,9 @@ export class IdentityRecordService {
     }
     assertOpaqueId(identityId, "identityId");
     assertOpaqueId(recordId, "recordId");
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+      throw new Error("A valid expectedVersion is required.");
+    }
     const current = await this.repository.get({ tenantId, identityId, recordId });
     if (!current) throw new RecordNotFoundError();
     if (current.version !== expectedVersion) throw new VersionConflictError();
