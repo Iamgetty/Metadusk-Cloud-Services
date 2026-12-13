@@ -25,6 +25,20 @@ function payloadBytes(record: IdentityRecord): number {
   return Buffer.byteLength(JSON.stringify(record.data), "utf8");
 }
 
+function customerRecord(item: Record<string, unknown>): IdentityRecord {
+  const {
+    PK: _pk, SK: _sk, entityType: _entityType,
+    storageState, archiveRef: _archiveRef, archiveDigest: _archiveDigest,
+    archiveTransitionId: _archiveTransitionId, archiveStorageClass: _archiveStorageClass,
+    archiveMarkedAt: _archiveMarkedAt,
+    ...record
+  } = item;
+  return {
+    ...record,
+    ...(storageState === "ARCHIVE_PENDING_CLEANUP" ? { storageStatus: "ARCHIVE_PENDING" as const } : { storageStatus: "HOT" as const }),
+  } as IdentityRecord;
+}
+
 function sortKey(recordId: string): string {
   return `RECORD#${recordId}`;
 }
@@ -175,14 +189,7 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
       ConsistentRead: true,
     }));
     if (!result.Item) return null;
-    const {
-      PK: _pk, SK: _sk, entityType: _entityType,
-      storageState: _storageState, archiveRef: _archiveRef,
-      archiveDigest: _archiveDigest, archiveTransitionId: _archiveTransitionId,
-      archiveStorageClass: _archiveStorageClass, archiveMarkedAt: _archiveMarkedAt,
-      ...record
-    } = result.Item;
-    return record as IdentityRecord;
+    return customerRecord(result.Item);
   }
 
   async list(input: {
@@ -209,10 +216,7 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
         },
       }),
     }));
-    const items = (result.Items ?? []).map((item) => {
-      const { PK: _pk, SK: _sk, entityType: _entityType, ...record } = item;
-      return record as IdentityRecord;
-    });
+    const items = (result.Items ?? []).map(customerRecord);
     const lastSortKey = result.LastEvaluatedKey?.SK;
     return {
       items,
