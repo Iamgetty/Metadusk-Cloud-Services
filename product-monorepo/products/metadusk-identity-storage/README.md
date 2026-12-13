@@ -50,3 +50,7 @@ See [API Operations](docs/API-OPERATIONS.md) for JWT issuer configuration, local
 ## Production gates
 
 Implement and verify authentication issuance/rotation, tenant provisioning, API hosting, audit events, retention/deletion workflows, encryption/key management, backup/restore, monitoring, rate limits, billing/quotas, operational runbooks and cross-tenant negative tests before production.
+
+
+## Usage metering
+Durable usage event and aggregate primitives are implemented in `src/usage-metering.ts`. See `docs/USAGE-METERING-AND-QUOTAS.md` for the event model, quota visibility and the remaining hard-enforcement boundary. This module is not yet wired into public API mutations.
