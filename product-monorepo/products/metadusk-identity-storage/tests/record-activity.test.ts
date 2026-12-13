@@ -12,13 +12,13 @@ function fakeClient() {
       const input = command.input;
       calls.push(input);
       const values = input.ExpressionAttributeValues as Record<string, unknown>;
-      const epoch = Number(values[":epoch"]);
-      if (lastEpoch !== undefined && lastEpoch > epoch) {
+      const epochMs = Number(values[":epochMs"]);
+      if (lastEpoch !== undefined && lastEpoch > epochMs) {
         const error = new Error("condition failed");
         error.name = "ConditionalCheckFailedException";
         throw error;
       }
-      lastEpoch = epoch;
+      lastEpoch = epochMs;
       stored = {
         PK: (input.Key as Record<string, unknown>).PK,
         SK: (input.Key as Record<string, unknown>).SK,
@@ -27,7 +27,7 @@ function fakeClient() {
         identityId: values[":identityId"],
         recordId: values[":recordId"],
         lastActivityAt: values[":occurredAt"],
-        lastActivityAtEpoch: epoch,
+        lastActivityAtEpochMs: epochMs,
       };
       return {};
     },
