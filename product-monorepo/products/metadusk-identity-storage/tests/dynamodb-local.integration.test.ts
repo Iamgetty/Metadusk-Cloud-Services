@@ -123,7 +123,22 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
     ...record, version: 2, data: { displayName: "Updated hot payload" },
     updatedAt: "2026-12-13T00:01:00.000Z",
   };
-  await records.put({ tenantId, identityId, record: updated, expectedVersion: 1 });
+  const updateKey = {
+    requestId: "req_local_update_0001",
+    requestFingerprint: "e".repeat(64),
+    operation: "record.update" as const,
+  };
+  const committedUpdate = await records.putIdempotent({
+    tenantId, identityId, record: updated, expectedVersion: 1, idempotency: updateKey,
+  });
+  assert.equal(committedUpdate.version, 2);
+  const retryUpdate = {
+    ...updated, data: { displayName: "Retry must not overwrite" },
+  };
+  const replayedUpdate = await records.putIdempotent({
+    tenantId, identityId, record: retryUpdate, expectedVersion: 1, idempotency: updateKey,
+  });
+  assert.deepEqual(replayedUpdate.data, updated.data);
   assert.equal((await records.get({ tenantId, identityId, recordId }))?.version, 2);
 
   const event = {
@@ -218,8 +233,15 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
   assert.equal(await mover.moveToWarm({
     tenantId, identityId, recordId, expectedVersion: 3, transitionId: "warm_transition_local_02",
   }), "MOVED");
-  await tieredRecords.delete({ tenantId, identityId, recordId, expectedVersion: 3 });
+  const deleteKey = {
+    requestId: "req_local_delete_0001",
+    requestFingerprint: "f".repeat(64),
+    operation: "record.delete" as const,
+  };
+  await tieredRecords.deleteIdempotent({ tenantId, identityId, recordId, expectedVersion: 3, idempotency: deleteKey });
+  await tieredRecords.deleteIdempotent({ tenantId, identityId, recordId, expectedVersion: 3, idempotency: deleteKey });
   assert.equal(await tieredRecords.get({ tenantId, identityId, recordId }), null);
+  assert.equal((await tieredRecords.getIdempotencyResult({ tenantId, ...deleteKey }))?.statusCode, 204);
 
   assert.equal((await usage.get(tenantId, "2026-12")).storageBytes, 0);
 

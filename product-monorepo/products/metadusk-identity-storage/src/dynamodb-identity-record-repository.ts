@@ -158,6 +158,23 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
   }
 
   private async putInternal(command: PutRecordCommand): Promise<IdentityRecord> {
+    if (command.idempotency) {
+      const expectedOperation = command.expectedVersion === undefined ? "record.create" : "record.update";
+      if (command.idempotency.operation !== expectedOperation ||
+          !/^[A-Za-z0-9_-]{12,80}$/.test(command.idempotency.requestId) ||
+          !/^[a-f0-9]{64}$/.test(command.idempotency.requestFingerprint)) {
+        throw new Error("Invalid record write idempotency metadata.");
+      }
+      const prior = await this.getIdempotencyResult({
+        tenantId: command.tenantId, requestId: command.idempotency.requestId,
+        requestFingerprint: command.idempotency.requestFingerprint, operation: command.idempotency.operation,
+      });
+      if (prior) {
+        const priorRecord = await this.get({ tenantId: prior.tenantId, identityId: prior.identityId, recordId: prior.recordId });
+        if (!priorRecord || priorRecord.version !== prior.recordVersion) throw new IdempotencyReplayUnavailableError();
+        return priorRecord;
+      }
+    }
     const { storageStatus: _storageStatus, ...recordFields } = command.record;
     const item = {
       PK: partitionKey(command.tenantId, command.identityId),
@@ -387,6 +404,18 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
     recordId: string;
     expectedVersion: number;
   }, idempotency?: RecordIdempotencyWrite): Promise<void> {
+    if (idempotency) {
+      if (idempotency.operation !== "record.delete" ||
+          !/^[A-Za-z0-9_-]{12,80}$/.test(idempotency.requestId) ||
+          !/^[a-f0-9]{64}$/.test(idempotency.requestFingerprint)) {
+        throw new Error("Invalid record delete idempotency metadata.");
+      }
+      const prior = await this.getIdempotencyResult({
+        tenantId: input.tenantId, requestId: idempotency.requestId,
+        requestFingerprint: idempotency.requestFingerprint, operation: idempotency.operation,
+      });
+      if (prior) return;
+    }
     let current = await this.get(input);
     if (!current || current.version !== input.expectedVersion) throw new VersionConflictError();
     current = await this.ensureHotRecord(input, current);
