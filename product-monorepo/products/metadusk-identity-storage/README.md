@@ -3,33 +3,46 @@
 **Corporate product owner:** Metadusk Inc.  
 **Engineering and operational division:** Metadusk Cloud Services (MCS)  
 **Service capability dependency:** Cloud Storage  
-**Status:** Initial product foundation; not production-ready or commercially available.
+**Status:** Early implementation; not production-ready or commercially available.
 
-MIS is a managed storage product for approved identity-related records and metadata. It is not an identity provider, IAM/authentication product, verification engine or credential vault.
+MIS is a managed, multi-tenant storage product for approved identity-related records and metadata. External organisations integrate through a versioned HTTPS API or SDK; they never receive direct DynamoDB access or AWS credentials.
 
-## Boundaries
+## Responsibilities and boundaries
 
-- MCS owns MIS engineering, platform operations, availability, pricing, support model and lifecycle.
+- MCS owns engineering, operations, availability, pricing, support and product lifecycle.
 - MIVC may integrate through optional, explicit, versioned provider contracts. MIS is not mandatory to MIVC.
-- DII (Metadusk Identity) and MTS (Metadusk Trust Services) remain separate services; MIS must not duplicate their responsibilities.
-- Tenant data must be separated from first-party Metadusk identity data and other tenants.
-- Never store passwords/password hashes, MFA or recovery secrets, private signing keys, access tokens or equivalent authentication secrets.
+- DII (Metadusk Identity) and MTS (Metadusk Trust Services) remain separate services.
+- MIS is not an identity provider, IAM/authentication platform, verification decision engine or credential vault.
+- Tenant data is isolated from other tenants and first-party Metadusk identity data.
+- Passwords/hashes, MFA and recovery secrets, private signing keys, access/session tokens and equivalent authentication secrets are prohibited.
+
+## Client delivery
+
+See [Client Integration Guide](docs/CLIENT-INTEGRATION-GUIDE.md). The intended customer journey is organisation onboarding, tenant provisioning, server-side application registration, machine-to-machine authentication, API-based record operations, and usage/support management.
+
+Tenant identity must be derived from validated server-side authentication context. A client-supplied tenant ID is never authoritative. Clients cannot access the underlying table directly.
 
 ## Product workspace
 
-- `api/` — API implementation and OpenAPI contract.
+- `api/` — versioned OpenAPI contract.
 - `contracts/` — versioned schemas and provider contracts.
-- `src/` — application and domain implementation.
+- `src/` — domain service, validation and storage adapters.
 - `infra/` — MIS-specific infrastructure-as-code.
 - `tests/` — unit, integration, tenancy, security and conformance tests.
-- `docs/` — product definition, data model, threat model and runbooks.
+- `docs/` — product definition, data model, threat model, integration guide and runbooks.
 
 ## Initial AWS data store
 
 The operator reported creating DynamoDB table `mis-identity-records` in `eu-north-1` and policy `MISIdentityRecordsAccess`. These AWS resources have not been independently inspected in this repository workflow. Reconcile them into reviewed IaC before production.
 
-Durable state must use an approved durable provider with defined consistency and recovery behavior. Fail closed if no provider is configured; do not silently fall back to process memory.
+The initial adapter uses the documented `PK`/`SK` single-table design, strongly consistent point reads and conditional writes/deletes. It does not expose table scans or create secondary indexes. Runtime role permissions, encryption, PITR, deletion protection, audit logging and restore procedures still require infrastructure implementation and verification.
 
-## Delivery gates
+## Local development
 
-Implement authenticated tenant context, authorization on every operation, input validation, conditional writes/versioning, audit events, retention/deletion, encryption/key management, backup/restore, monitoring, rate limits and cross-tenant negative tests before production.
+- `npm install`
+- `npm run typecheck`
+- `npm test`
+
+## Production gates
+
+Implement and verify authentication issuance/rotation, tenant provisioning, API hosting, audit events, retention/deletion workflows, encryption/key management, backup/restore, monitoring, rate limits, billing/quotas, operational runbooks and cross-tenant negative tests before production.
