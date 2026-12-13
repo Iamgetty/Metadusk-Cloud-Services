@@ -36,13 +36,19 @@ class TestRepository implements IdentityRecordRepository {
 
 test("HTTP API authenticates and creates tenant-scoped records", async (t) => {
   const metered: string[] = [];
+  const requestIds = new Set<string>();
   const server = createMisApiServer({
     service: new IdentityRecordService(new TestRepository()),
     verifyToken: async (token) => {
       if (token !== "valid") throw new Error("bad token");
       return { sub: "client_app_01", tenant_id: "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", scope: "mis.records.read mis.records.write" };
     },
-    usage: { async recordSuccessfulOperation(event) { metered.push(event.operation); } },
+    usage: { async admitRequest(event) {
+      if (requestIds.has(event.eventId)) return "duplicate" as const;
+      requestIds.add(event.eventId);
+      metered.push(event.operation);
+      return "admitted" as const;
+    } },
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -55,7 +61,7 @@ test("HTTP API authenticates and creates tenant-scoped records", async (t) => {
 
   const created = await fetch(`${base}/v1/identities/identity_0001/records`, {
     method: "POST",
-    headers: { authorization: "Bearer valid", "content-type": "application/json" },
+    headers: { authorization: "Bearer valid", "content-type": "application/json", "x-request-id": "req_create_000001" },
     body: JSON.stringify({ recordType: "CONTACT_PROFILE", schemaVersion: 1, data: { displayName: "Example" } }),
   });
   assert.equal(created.status, 201);
@@ -63,8 +69,16 @@ test("HTTP API authenticates and creates tenant-scoped records", async (t) => {
   assert.equal(record.tenantId, "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
   assert.equal(created.headers.get("location")?.endsWith(record.recordId), true);
 
+  const replay = await fetch(`${base}/v1/identities/identity_0001/records`, {
+    method: "POST",
+    headers: { authorization: "Bearer valid", "content-type": "application/json", "x-request-id": "req_create_000001" },
+    body: JSON.stringify({ recordType: "CONTACT_PROFILE", schemaVersion: 1, data: { displayName: "Example" } }),
+  });
+  assert.equal(replay.status, 409);
+  assert.equal((await replay.json() as { error: string }).error, "request_already_admitted");
+
   const listed = await fetch(`${base}/v1/identities/identity_0001/records?limit=10`, {
-    headers: { authorization: "Bearer valid" },
+    headers: { authorization: "Bearer valid", "x-request-id": "req_list_0000001" },
   });
   assert.equal(listed.status, 200);
   const page = await listed.json() as { items: IdentityRecord[]; nextCursor: string | null };
@@ -73,7 +87,7 @@ test("HTTP API authenticates and creates tenant-scoped records", async (t) => {
   assert.equal(page.nextCursor, null);
 
   const fetched = await fetch(`${base}/v1/identities/identity_0001/records/${record.recordId}`, {
-    headers: { authorization: "Bearer valid" },
+    headers: { authorization: "Bearer valid", "x-request-id": "req_read_0000001" },
   });
   assert.equal(fetched.status, 200);
 
