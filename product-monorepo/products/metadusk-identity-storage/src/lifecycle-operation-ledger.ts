@@ -240,7 +240,7 @@ export class DynamoDbLifecycleOperationLedger {
         Key: keys(input),
         UpdateExpression: update,
         ConditionExpression: "leaseId = :leaseId",
-        ExpressionAttributeNames: names,
+        ...(Object.keys(names).length === 0 ? {} : { ExpressionAttributeNames: names }),
         ExpressionAttributeValues: values,
       }));
     } catch (error) {
