@@ -28,5 +28,17 @@ jobs:
         run: npm run typecheck
       - name: Build production output
         run: npm run build
+      - name: Start ephemeral DynamoDB Local
+        run: docker run -d --rm --name mis-dynamodb-local -p 8000:8000 amazon/dynamodb-local:latest -jar DynamoDBLocal.jar -sharedDb
+      - name: Wait for DynamoDB Local
+        run: |
+          for attempt in {1..30}; do
+            node -e "fetch('http://127.0.0.1:8000').then(() => process.exit(0)).catch(() => process.exit(1))" && exit 0
+            sleep 1
+          done
+          docker logs mis-dynamodb-local
+          exit 1
       - name: Run tests
+        env:
+          MIS_DYNAMODB_LOCAL_ENDPOINT: http://127.0.0.1:8000
         run: npm test
