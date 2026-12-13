@@ -139,7 +139,9 @@ export class OrganisationReviewService {
   }
 
   async get(context: McsControlPlaneContext, reviewCaseId: string): Promise<OrganisationReviewCase> {
-    requireScope(context, "mcs.mis.organisations.review");
+    if (!context?.actorId || (!context.scopes.includes("mcs.mis.organisations.review") && !context.scopes.includes("mcs.mis.organisations.approve"))) {
+      throw new OrganisationReviewAuthorizationError();
+    }
     if (!/^orgrev_[A-Za-z0-9_-]{32,64}$/.test(reviewCaseId)) throw new Error("reviewCaseId is invalid.");
     const review = await this.repository.get(reviewCaseId);
     if (!review) throw new OrganisationReviewNotFoundError();
@@ -162,17 +164,14 @@ export class OrganisationReviewService {
       throw new OrganisationReviewConflictError();
     }
     const timestamp = this.now().toISOString();
+    const { decisionNote: _decisionNote, decisionBy: _decisionBy, decidedAt: _decidedAt, approvedConfiguration: _approvedConfiguration, ...prior } = current;
     const updated: OrganisationReviewCase = {
-      ...current,
+      ...prior,
       status: "IN_REVIEW",
       version: current.version + 1,
       intake: structuredClone(intake),
       updatedAt: timestamp,
       updatedBy: context.actorId,
-      decisionNote: undefined,
-      decisionBy: undefined,
-      decidedAt: undefined,
-      approvedConfiguration: undefined,
     };
     await this.repository.resubmit(updated, expectedVersion);
     return updated;
