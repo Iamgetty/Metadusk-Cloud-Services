@@ -385,3 +385,13 @@ Implemented on the current PR #6 branch:
 
 
 **Final S3 adapter verification:** CI run #208 passed on `77951f803bdaa1b53942e751b9552aef27266532` (type-check, production build and full test suite), including strict hashed archive-reference validation and Deep Archive retrieval-tier safeguards.
+
+
+### DynamoDB archival source adapter — 2026-12-13
+
+- Added `src/dynamodb-storage-transition.ts` and `createStorageTransitionRepository()` to connect the durable transition coordinator to tenant-scoped DynamoDB source records and the S3 Glacier object adapter.
+- Record-scoped leases are durable, conditional and expiry-aware. The lease token binds the source identity, expected record version, transition ID and destination; commit re-reads the stored lease before proceeding.
+- Source transition marker and tenant-scoped archive manifest are written in one DynamoDB transaction after destination verification. The transaction checks lease ownership/expiry, tenant `SUSPENDED` state and source record version.
+- Added tests for lease binding, atomic manifest/source transaction composition and the cleanup guard. CI runs #214, #215 and #216 passed on their respective commits (type-check, production build and full tests); #216 includes the new adapter tests.
+- **Not yet a completed archive move:** the record API still requires inline payload data. The adapter marks the record/manifest `ARCHIVE_PENDING_CLEANUP` and deliberately refuses payload deletion. The existing payload remains available, and the restore API does not accept this pending manifest state.
+- Next: introduce an explicit archived-record response model and archived-read behavior, prevent writes/deletes during transition, connect the restore worker and integrity-checked rehydration, then enable conditional source payload cleanup and finalize the manifest to `ARCHIVED`. No AWS resources, archive writes, retrievals, merges or deployments were performed.
