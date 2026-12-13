@@ -21,7 +21,13 @@ paths:
         name: X-Request-ID
         required: false
         description: Stable tenant-scoped idempotency key; reuse only for retries of the same logical operation.
-        schema: { type: string, minLength: 12, maxLength: 80, pattern: '^[A-Za-z0-9_-]+
+        schema:
+          type: string
+          minLength: 12
+          maxLength: 80
+          pattern: '^[A-Za-z0-9_-]+$'
+      - in: path
+        name: identityId
         required: true
         schema: { type: string, minLength: 8, maxLength: 128 }
     get:
@@ -51,7 +57,9 @@ paths:
                   nextCursor: { type: [string, 'null'] }
         '400': { description: Invalid limit or cursor }
         '401': { description: Unauthenticated }
-        '403': { description: Not authorized }
+        '403': { description: Not authorized or tenant inactive }
+        '409': { description: Request ID already admitted or idempotency conflict }
+        '429': { description: Rate limited or monthly request quota exceeded }
     post:
       operationId: createIdentityRecord
       description: Tenant is resolved from verified server-side JWT claims, never from request data.
@@ -64,12 +72,21 @@ paths:
         '201': { description: Record created }
         '400': { description: Invalid request or prohibited field }
         '401': { description: Unauthenticated }
-        '403': { description: Not authorized }
+        '403': { description: Not authorized or tenant inactive }
         '409': { description: Identifier conflict or request ID already admitted }
         '413': { description: Request body too large }
         '429': { description: Rate limited or monthly request quota exceeded }
   /v1/identities/{identityId}/records/{recordId}:
     parameters:
+      - in: header
+        name: X-Request-ID
+        required: false
+        description: Stable tenant-scoped idempotency key; reuse only for retries of the same logical operation.
+        schema:
+          type: string
+          minLength: 12
+          maxLength: 80
+          pattern: '^[A-Za-z0-9_-]+$'
       - in: path
         name: identityId
         required: true
@@ -83,8 +100,10 @@ paths:
       responses:
         '200': { description: Record found }
         '401': { description: Unauthenticated }
-        '403': { description: Not authorized }
+        '403': { description: Not authorized or tenant inactive }
         '404': { description: Not found }
+        '409': { description: Request ID already admitted or idempotency conflict }
+        '429': { description: Rate limited or monthly request quota exceeded }
     put:
       operationId: updateIdentityRecord
       parameters:
@@ -102,7 +121,7 @@ paths:
         '200': { description: Record updated }
         '400': { description: Invalid request }
         '401': { description: Unauthenticated }
-        '403': { description: Not authorized }
+        '403': { description: Not authorized or tenant inactive }
         '404': { description: Not found }
         '409': { description: Version conflict or request ID already admitted }
         '413': { description: Request body too large }
@@ -119,231 +138,11 @@ paths:
       responses:
         '204': { description: Record deleted according to the tenant retention policy }
         '401': { description: Unauthenticated }
-        '403': { description: Not authorized }
+        '403': { description: Not authorized or tenant inactive }
         '404': { description: Not found }
-        '409': { description: Version conflict }
-        '428': { description: If-Match precondition required }
-components:
-  securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-  schemas:
-    IdentityRecord:
-      type: object
-      required: [tenantId, identityId, recordId, recordType, schemaVersion, version, data, createdAt, updatedAt]
-      properties:
-        tenantId: { type: string }
-        identityId: { type: string }
-        recordId: { type: string }
-        recordType: { type: string }
-        schemaVersion: { type: integer }
-        version: { type: integer }
-        data: { type: object, additionalProperties: true }
-        createdAt: { type: string, format: date-time }
-        updatedAt: { type: string, format: date-time }
-    IdentityRecordInput:
-      type: object
-      additionalProperties: false
-      required: [recordType, schemaVersion, data]
-      properties:
-        recordType: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,63}$' }
-        schemaVersion: { type: integer, minimum: 1 }
-        data:
-          type: object
-          description: Approved metadata only; authentication secrets and credential material are prohibited.
- }
-      - in: path
-        name: identityId
-        required: true
-        schema: { type: string, minLength: 8, maxLength: 128 }
-    get:
-      operationId: listIdentityRecords
-      description: Returns a tenant-scoped page ordered by DynamoDB sort key. Cursor is opaque and bound to the requested identity partition.
-      parameters:
-        - in: query
-          name: limit
-          required: false
-          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
-        - in: query
-          name: cursor
-          required: false
-          schema: { type: string, maxLength: 512 }
-      responses:
-        '200':
-          description: Page of identity records
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [items, nextCursor]
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/IdentityRecord' }
-                  nextCursor: { type: [string, 'null'] }
-        '400': { description: Invalid limit or cursor }
-        '401': { description: Unauthenticated }
-        '403': { description: Not authorized }
-    post:
-      operationId: createIdentityRecord
-      description: Tenant is resolved from verified server-side JWT claims, never from request data.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/IdentityRecordInput' }
-      responses:
-        '201': { description: Record created }
-        '400': { description: Invalid request or prohibited field }
-        '401': { description: Unauthenticated }
-        '403': { description: Not authorized }
-        '409': { description: Identifier conflict }
-        '413': { description: Request body too large }
-        '429': { description: Rate limited or monthly request quota exceeded }
-  /v1/identities/{identityId}/records/{recordId}:
-    parameters:
-      - in: header
-        name: X-Request-ID
-        required: false
-        description: Stable tenant-scoped idempotency key; reuse only for retries of the same logical operation.
-        schema: { type: string, minLength: 12, maxLength: 80, pattern: '^[A-Za-z0-9_-]+
-        required: true
-        schema: { type: string, minLength: 8, maxLength: 128 }
-      - in: path
-        name: recordId
-        required: true
-        schema: { type: string, minLength: 8, maxLength: 128 }
-    get:
-      operationId: getIdentityRecord
-      responses:
-        '200': { description: Record found }
-        '401': { description: Unauthenticated }
-        '403': { description: Not authorized }
-        '404': { description: Not found }
-    put:
-      operationId: updateIdentityRecord
-      parameters:
-        - in: header
-          name: If-Match
-          required: true
-          description: Expected record version for optimistic concurrency.
-          schema: { type: string }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/IdentityRecordInput' }
-      responses:
-        '200': { description: Record updated }
-        '400': { description: Invalid request }
-        '401': { description: Unauthenticated }
-        '403': { description: Not authorized }
-        '404': { description: Not found }
-        '409': { description: Version conflict }
-        '413': { description: Request body too large }
+        '409': { description: Version conflict or request ID already admitted }
         '428': { description: If-Match precondition required }
         '429': { description: Rate limited or monthly request quota exceeded }
-    delete:
-      operationId: deleteIdentityRecord
-      parameters:
-        - in: header
-          name: If-Match
-          required: true
-          description: Expected record version for safe deletion.
-          schema: { type: string }
-      responses:
-        '204': { description: Record deleted according to the tenant retention policy }
-        '401': { description: Unauthenticated }
-        '403': { description: Not authorized }
-        '404': { description: Not found }
-        '409': { description: Version conflict }
-        '428': { description: If-Match precondition required }
-components:
-  securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-  schemas:
-    IdentityRecord:
-      type: object
-      required: [tenantId, identityId, recordId, recordType, schemaVersion, version, data, createdAt, updatedAt]
-      properties:
-        tenantId: { type: string }
-        identityId: { type: string }
-        recordId: { type: string }
-        recordType: { type: string }
-        schemaVersion: { type: integer }
-        version: { type: integer }
-        data: { type: object, additionalProperties: true }
-        createdAt: { type: string, format: date-time }
-        updatedAt: { type: string, format: date-time }
-    IdentityRecordInput:
-      type: object
-      additionalProperties: false
-      required: [recordType, schemaVersion, data]
-      properties:
-        recordType: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,63}$' }
-        schemaVersion: { type: integer, minimum: 1 }
-        data:
-          type: object
-          description: Approved metadata only; authentication secrets and credential material are prohibited.
- }
-      - in: path
-        name: identityId
-        required: true
-        schema: { type: string, minLength: 8, maxLength: 128 }
-      - in: path
-        name: recordId
-        required: true
-        schema: { type: string, minLength: 8, maxLength: 128 }
-    get:
-      operationId: getIdentityRecord
-      responses:
-        '200': { description: Record found }
-        '401': { description: Unauthenticated }
-        '403': { description: Not authorized }
-        '404': { description: Not found }
-    put:
-      operationId: updateIdentityRecord
-      parameters:
-        - in: header
-          name: If-Match
-          required: true
-          description: Expected record version for optimistic concurrency.
-          schema: { type: string }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/IdentityRecordInput' }
-      responses:
-        '200': { description: Record updated }
-        '400': { description: Invalid request }
-        '401': { description: Unauthenticated }
-        '403': { description: Not authorized }
-        '404': { description: Not found }
-        '409': { description: Version conflict }
-        '413': { description: Request body too large }
-        '428': { description: If-Match precondition required }
-        '429': { description: Rate limited or monthly request quota exceeded }
-    delete:
-      operationId: deleteIdentityRecord
-      parameters:
-        - in: header
-          name: If-Match
-          required: true
-          description: Expected record version for safe deletion.
-          schema: { type: string }
-      responses:
-        '204': { description: Record deleted according to the tenant retention policy }
-        '401': { description: Unauthenticated }
-        '403': { description: Not authorized }
-        '404': { description: Not found }
-        '409': { description: Version conflict }
-        '428': { description: If-Match precondition required }
 components:
   securitySchemes:
     bearerAuth:
