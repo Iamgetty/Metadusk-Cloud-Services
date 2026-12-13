@@ -4,6 +4,7 @@ import { createMisInternalControlPlaneServer } from "./internal-control-plane-se
 import { S3Client } from "@aws-sdk/client-s3";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbTenantRateLimiter } from "./distributed-rate-limit.js";
+import { HttpUsageEventSink } from "./http-usage-event-sink.js";
 import { DynamoDbIdentityRecordRepository } from "./dynamodb-identity-record-repository.js";
 import { DynamoDbArchivedRecordRepository } from "./dynamodb-archived-record.js";
 import { DynamoDbTenantMetadataRepository, TenantControlPlaneService } from "./tenant-control-plane.js";
@@ -213,4 +214,20 @@ export function createWarmStorageMover() {
 /** Creates the cross-instance tenant API rate limiter on the MIS table. */
 export function createTenantRateLimiter() {
   return new DynamoDbTenantRateLimiter(createDocumentClient(), requiredTableName());
+}
+
+
+/** Creates the MCS HTTPS usage sink from runtime-injected secrets; configures no endpoint by default. */
+export function createHttpUsageEventSink() {
+  const endpoint = process.env.MIS_USAGE_SINK_URL;
+  const token = process.env.MIS_USAGE_SINK_TOKEN;
+  if (!endpoint || !token) {
+    throw new Error("MIS_USAGE_SINK_URL and MIS_USAGE_SINK_TOKEN are required for usage delivery.");
+  }
+  return new HttpUsageEventSink(endpoint, token);
+}
+
+/** Creates the MCS-scheduled usage runner with its configured HTTPS sink. */
+export function createMcsUsageOutboxRunner() {
+  return createUsageOutboxRunner(createHttpUsageEventSink());
 }
