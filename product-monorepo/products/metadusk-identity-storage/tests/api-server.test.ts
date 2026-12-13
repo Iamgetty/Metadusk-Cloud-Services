@@ -385,3 +385,38 @@ test("HTTP API maps distributed tenant rate-limit denial to 429", async (t) => {
   assert.equal(response.status, 429);
   assert.equal((await response.json() as { error: string }).error, "rate_limited");
 });
+
+
+test("HTTP API permits safe GET retries after duplicate usage admission", async (t) => {
+  const repository = new TestRepository();
+  const tenantId = `tnt_${"a".repeat(32)}`;
+  const identityId = "identity_0001";
+  const record = await new IdentityRecordService(repository).create(
+    { tenantId, subjectId: "client_app_01", scopes: ["mis.records.write"] },
+    identityId,
+    { recordType: "CONTACT_PROFILE", schemaVersion: 1, data: { displayName: "Read retry" } },
+  );
+  let admissions = 0;
+  const server = createMisApiServer({
+    service: new IdentityRecordService(repository),
+    verifyToken: async () => ({ sub: "client_app_01", tenant_id: tenantId, scope: "mis.records.read" }),
+    usage: {
+      async admitRequest() {
+        admissions += 1;
+        return admissions === 1 ? "admitted" : "duplicate";
+      },
+    },
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address() as AddressInfo;
+  const url = `http://127.0.0.1:${address.port}/v1/identities/${identityId}/records/${record.recordId}`;
+  const headers = { authorization: "Bearer valid", "x-request-id": "req_read_replay_01" };
+  const first = await fetch(url, { headers });
+  const retry = await fetch(url, { headers });
+  assert.equal(first.status, 200);
+  assert.equal(retry.status, 200);
+  assert.deepEqual(await retry.json(), await first.json());
+  assert.equal(admissions, 2);
+});
