@@ -149,3 +149,99 @@ test("resumes a committed transition by verifying destination before cleanup", a
   assert.equal(fake.calls.includes("mark-source"), false);
   assert.equal(fake.wasDeleted(), true);
 });
+
+
+import {
+  executeDurableStorageTransition,
+  type LifecycleOperationLedgerPort,
+} from "../src/storage-transition.js";
+import type { LifecycleOperationStage } from "../src/lifecycle-operation-ledger.js";
+
+function fakeLedger(initialStage: LifecycleOperationStage = "REQUESTED", busy = false) {
+  let stage = initialStage;
+  let leased = false;
+  let digest: string | undefined;
+  let destinationRef: string | undefined;
+  const stages: LifecycleOperationStage[] = [stage];
+  const ledger: LifecycleOperationLedgerPort = {
+    async create() {
+      return { stage, digest, destinationRef };
+    },
+    async claim() {
+      if (busy || leased || stage === "COMPLETED") return null;
+      leased = true;
+      return { operation: { stage, digest, destinationRef }, leaseId: "ledger_lease" };
+    },
+    async advance(input) {
+      if (!leased || input.expectedStage !== stage) throw new Error("ledger stage conflict");
+      stage = input.nextStage;
+      digest = input.digest ?? digest;
+      destinationRef = input.destinationRef ?? destinationRef;
+      stages.push(stage);
+      return { stage, digest, destinationRef };
+    },
+    async release() {
+      leased = false;
+    },
+  };
+  return { ledger, stages, currentStage: () => stage, isLeased: () => leased };
+}
+
+test("durable transition checkpoints each irreversible boundary in order", async () => {
+  const repository = fakeRepository();
+  const ledger = fakeLedger();
+  const result = await executeDurableStorageTransition(repository.repository, ledger.ledger, {
+    ...input,
+    leaseId: "worker_lease",
+  });
+  assert.equal(result.status, "COMPLETED");
+  assert.deepEqual(ledger.stages, [
+    "REQUESTED", "COPYING", "DESTINATION_VERIFIED", "SOURCE_COMMITTED", "COMPLETED",
+  ]);
+  assert.equal(ledger.currentStage(), "COMPLETED");
+  assert.equal(ledger.isLeased(), false);
+  assert.equal(repository.wasDeleted(), true);
+});
+
+test("destination verification failure leaves durable checkpoint at COPYING", async () => {
+  const repository = fakeRepository({ corruptDestination: true });
+  const ledger = fakeLedger();
+  await assert.rejects(
+    executeDurableStorageTransition(repository.repository, ledger.ledger, {
+      ...input,
+      leaseId: "worker_lease",
+    }),
+    /Destination verification failed/,
+  );
+  assert.equal(ledger.currentStage(), "COPYING");
+  assert.equal(ledger.isLeased(), false);
+  assert.equal(repository.wasDeleted(), false);
+});
+
+test("recovery from source-committed state verifies destination and completes ledger", async () => {
+  const repository = fakeRepository({ transitioned: true });
+  const ledger = fakeLedger("DESTINATION_VERIFIED");
+  const result = await executeDurableStorageTransition(repository.repository, ledger.ledger, {
+    ...input,
+    leaseId: "recovery_worker",
+  });
+  assert.equal(result.status, "COMPLETED");
+  assert.deepEqual(ledger.stages, [
+    "DESTINATION_VERIFIED", "SOURCE_COMMITTED", "COMPLETED",
+  ]);
+  assert.equal(repository.calls.includes("write-destination"), false);
+  assert.equal(repository.calls.includes("mark-source"), false);
+  assert.equal(repository.wasDeleted(), true);
+});
+
+test("durable worker does not run when another worker owns the ledger lease", async () => {
+  const repository = fakeRepository();
+  const ledger = fakeLedger("REQUESTED", true);
+  const result = await executeDurableStorageTransition(repository.repository, ledger.ledger, {
+    ...input,
+    leaseId: "competing_worker",
+  });
+  assert.deepEqual(result, { status: "BUSY" });
+  assert.deepEqual(repository.calls, []);
+  assert.equal(repository.wasDeleted(), false);
+});
