@@ -271,3 +271,6 @@ Implemented on the current PR #6 branch:
 - Added `createStorageLifecycleInventory()` factory. The reader is read-only and emits HOT candidates from the existing operational table.
 
 **Remaining:** MCS policy resolver implementation, production inventory source/attestation, activity-marker backfill for existing records, warm/cold inventory adapters and actual transition adapters. No AWS resources were created.
+
+
+**Verification:** CI run #121 passed on `bc491c7981efcb0e516526b093d67a7f1389624e`; CI run #122 passed on `693af1fe317fd875dc33ec56a8a12c75aee5c527` (type-check, production build and full test suite).
