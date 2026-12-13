@@ -164,12 +164,13 @@ export class OrganisationReviewService {
       throw new OrganisationReviewConflictError();
     }
     const timestamp = this.now().toISOString();
-    const { decisionNote: _decisionNote, decisionBy: _decisionBy, decidedAt: _decidedAt, approvedConfiguration: _approvedConfiguration, ...prior } = current;
     const updated: OrganisationReviewCase = {
-      ...prior,
+      reviewCaseId: current.reviewCaseId,
       status: "IN_REVIEW",
       version: current.version + 1,
       intake: structuredClone(intake),
+      createdAt: current.createdAt,
+      createdBy: current.createdBy,
       updatedAt: timestamp,
       updatedBy: context.actorId,
     };
