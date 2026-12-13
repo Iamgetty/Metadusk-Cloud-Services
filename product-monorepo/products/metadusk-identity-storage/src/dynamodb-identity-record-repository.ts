@@ -137,6 +137,16 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
           tenantId: command.tenantId, identityId: command.identityId, recordId: command.record.recordId,
         });
         if (command.expectedVersion !== undefined && current?.version !== command.expectedVersion) throw new VersionConflictError();
+        if (command.expectedVersion !== undefined) {
+          const stored = await this.client.send(new GetCommand({
+            TableName: this.tableName,
+            Key: { PK: partitionKey(command.tenantId, command.identityId), SK: sortKey(command.record.recordId) },
+            ConsistentRead: true,
+          }));
+          if (stored.Item?.storageState && stored.Item.storageState !== "HOT") {
+            throw new RecordTransitionInProgressError();
+          }
+        }
         if (delta > 0) {
           const usage = await this.client.send(new GetCommand({
             TableName: this.tableName,
@@ -265,6 +275,14 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
       if (error instanceof Error && error.name === "TransactionCanceledException") {
         const latest = await this.get(input);
         if (!latest || latest.version !== input.expectedVersion) throw new VersionConflictError();
+        const stored = await this.client.send(new GetCommand({
+          TableName: this.tableName,
+          Key: { PK: partitionKey(input.tenantId, input.identityId), SK: sortKey(input.recordId) },
+          ConsistentRead: true,
+        }));
+        if (stored.Item?.storageState && stored.Item.storageState !== "HOT") {
+          throw new RecordTransitionInProgressError();
+        }
       }
       throw error;
     }
