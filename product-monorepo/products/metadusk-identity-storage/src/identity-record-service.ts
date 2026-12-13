@@ -3,6 +3,7 @@ import type {
   AuthenticatedTenantContext,
   CreateIdentityRecordInput,
   IdentityRecord,
+  IdentityRecordPage,
   IdentityRecordRepository,
 } from "./types.js";
 import { assertOpaqueId, validateCreateRecordInput } from "./validation.js";
@@ -84,6 +85,32 @@ export class IdentityRecordService {
     const record = await this.repository.get({ tenantId, identityId, recordId });
     if (!record || record.tenantId !== tenantId) throw new RecordNotFoundError();
     return record;
+  }
+
+  async list(
+    context: AuthenticatedTenantContext,
+    identityId: string,
+    limit = 25,
+    cursor?: string,
+  ): Promise<IdentityRecordPage> {
+    const tenantId = requireTenant(context);
+    if (!context.scopes.includes("mis.records.read")) {
+      throw new Error("Read scope is required.");
+    }
+    assertOpaqueId(identityId, "identityId");
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new Error("limit must be an integer between 1 and 100.");
+    }
+    const page = await this.repository.list({
+      tenantId,
+      identityId,
+      limit,
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    return {
+      items: page.items.filter((record) => record.tenantId === tenantId && record.identityId === identityId),
+      nextCursor: page.nextCursor,
+    };
   }
 
   async update(
