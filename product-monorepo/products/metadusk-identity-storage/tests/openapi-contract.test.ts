@@ -88,22 +88,25 @@ type OpenApiOperation = {
   operationId?: string;
   parameters?: OpenApiParameter[];
   responses?: Record<string, unknown>;
+  security?: Array<Record<string, string[]>>;
   requestBody?: {
     required?: boolean;
     content?: Record<string, { schema?: { $ref?: string } }>;
   };
 };
 
+type OpenApiPathItem = {
+  parameters?: OpenApiParameter[];
+  get?: OpenApiOperation;
+  post?: OpenApiOperation;
+  put?: OpenApiOperation;
+  delete?: OpenApiOperation;
+};
+
 type OpenApiDocument = {
   openapi?: string;
   security?: Array<Record<string, string[]>>;
-  paths?: Record<string, {
-    parameters?: OpenApiParameter[];
-    get?: OpenApiOperation & { security?: Array<Record<string, string[]>> };
-    post?: OpenApiOperation;
-    put?: OpenApiOperation;
-    delete?: OpenApiOperation;
-  }>;
+  paths?: Record<string, OpenApiPathItem>;
   components?: {
     securitySchemes?: Record<string, { type?: string; scheme?: string }>;
     schemas?: Record<string, unknown>;
@@ -119,9 +122,9 @@ test("OpenAPI YAML parses and every operation has structurally valid request and
   assert.equal(document.components?.securitySchemes?.bearerAuth?.scheme, "bearer");
 
   for (const expected of operations) {
-    const pathItem = document.paths?.[expected.path];
+    const pathItem: OpenApiPathItem | undefined = document.paths?.[expected.path];
     assert.ok(pathItem, `Missing parsed OpenAPI path ${expected.path}`);
-    const operation = pathItem[expected.method as "get" | "post" | "put" | "delete"];
+    const operation: OpenApiOperation | undefined = pathItem[expected.method as "get" | "post" | "put" | "delete"];
     assert.ok(operation, `Missing parsed operation ${expected.method.toUpperCase()} ${expected.path}`);
     assert.equal(operation.operationId, expected.id);
 
