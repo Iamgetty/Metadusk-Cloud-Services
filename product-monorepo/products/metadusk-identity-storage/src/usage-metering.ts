@@ -99,12 +99,10 @@ export class DynamoDbUsageRepository implements UsageRepository {
     const values: Record<string, unknown> = {
       ":active": "ACTIVE",
       ":tenantVersion": tenantVersion,
-      ":one": 1,
     };
     if (monthlyLimit === null) values[":nullLimit"] = null;
     else {
       values[":monthlyLimit"] = monthlyLimit;
-      values[":monthlyLimitAdmission"] = monthlyLimit;
     }
 
     try {
