@@ -129,9 +129,18 @@ export class DynamoDbUsageOutboxRepository implements UsageOutboxRepository {
   }
 }
 
+export interface UsageEventDelivery {
+  readonly eventId: string;
+  readonly tenantId: string;
+  readonly operation: MeteredOperation;
+  readonly occurredAt: string;
+  readonly storageDeltaBytes: number;
+  readonly month: string;
+}
+
 export interface UsageEventSink {
-  /** Must be idempotent by event.eventId; delivery is at-least-once. */
-  deliver(event: PendingUsageEvent): Promise<void>;
+  /** Must be idempotent by event.eventId; receives only a PII-free usage projection. */
+  deliver(event: UsageEventDelivery): Promise<void>;
 }
 export interface VerifiedUsageTenantInventory {
   readonly verified: true;
@@ -210,7 +219,14 @@ export class UsageOutboxRunner {
       if (!event) continue;
       claimed += 1;
       try {
-        await this.sink.deliver(event);
+        await this.sink.deliver({
+          eventId: event.eventId,
+          tenantId: event.tenantId,
+          operation: event.operation,
+          occurredAt: event.occurredAt,
+          storageDeltaBytes: event.storageDeltaBytes,
+          month: event.month,
+        });
         const marked = await this.repository.markDelivered(tenantId, event.eventId, leaseId, this.now().toISOString());
         if (marked) delivered += 1;
         else leaseLost += 1;
