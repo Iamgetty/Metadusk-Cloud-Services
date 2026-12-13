@@ -470,3 +470,83 @@ test("HTTP API permits safe GET retries after duplicate usage admission", async 
   assert.deepEqual(await retry.json(), await first.json());
   assert.equal(admissions, 2);
 });
+
+
+test("HTTP API recovers an admitted write after interruption before the record transaction", async (t) => {
+  class InterruptOnceRepository extends TestRepository {
+    attempts = 0;
+    override async putIdempotent(command: PutRecordCommand & { idempotency: RecordIdempotencyWrite }) {
+      this.attempts += 1;
+      if (this.attempts === 1) throw new Error("simulated interruption before record transaction");
+      return super.putIdempotent(command);
+    }
+  }
+
+  const repository = new InterruptOnceRepository();
+  const tenantId = "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const requestId = "req_crash_recovery_01";
+  const body = JSON.stringify({
+    recordType: "CONTACT_PROFILE",
+    schemaVersion: 1,
+    data: { displayName: "Crash recovery" },
+  });
+  let admissions = 0;
+  const server = createMisApiServer({
+    service: new IdentityRecordService(repository),
+    verifyToken: async () => ({
+      sub: "client_app_01",
+      tenant_id: tenantId,
+      scope: "mis.records.read mis.records.write",
+    }),
+    usage: {
+      async admitRequest(event) {
+        admissions += 1;
+        assert.equal(event.eventId, requestId);
+        assert.equal(event.tenantId, tenantId);
+        assert.equal(event.operation, "record.create");
+        return admissions === 1 ? "admitted" : "duplicate";
+      },
+    },
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address() as AddressInfo;
+  const url = `http://127.0.0.1:${address.port}/v1/identities/identity_0001/records`;
+  const request = () => fetch(url, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer valid",
+      "content-type": "application/json",
+      "x-request-id": requestId,
+    },
+    body,
+  });
+
+  // Admission is durable, but the process is interrupted before the record
+  // transaction. The client receives a retryable server error.
+  const interrupted = await request();
+  assert.equal(interrupted.status, 500);
+  assert.equal((await interrupted.json() as { error: string }).error, "internal_error");
+  assert.equal(admissions, 1);
+  assert.equal(repository.attempts, 1);
+
+  // The same logical request is admitted as a duplicate, but the API does not
+  // reject it: the missing idempotency result allows the write to complete.
+  const recovered = await request();
+  assert.equal(recovered.status, 201);
+  const recoveredRecord = await recovered.json() as IdentityRecord;
+  assert.equal(recoveredRecord.data.displayName, "Crash recovery");
+  assert.equal(admissions, 2);
+  assert.equal(repository.attempts, 2);
+
+  // A subsequent retry replays the committed resource instead of creating
+  // another record.
+  const replay = await request();
+  assert.equal(replay.status, 201);
+  const replayedRecord = await replay.json() as IdentityRecord;
+  assert.equal(replayedRecord.recordId, recoveredRecord.recordId);
+  assert.equal(replayedRecord.version, recoveredRecord.version);
+  assert.equal(repository.attempts, 2);
+  assert.equal(admissions, 3);
+});
