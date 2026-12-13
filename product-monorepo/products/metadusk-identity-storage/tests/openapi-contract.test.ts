@@ -129,7 +129,7 @@ test("OpenAPI YAML parses and every operation has structurally valid request and
       ...(pathItem.parameters ?? []),
       ...(operation.parameters ?? []),
     ];
-    for (const [, name] of expected.path.matchAll(/\\{([^}]+)\\}/g)) {
+    for (const [, name] of expected.path.matchAll(/\{([^}]+)\}/g)) {
       const parameter = pathParameters.find((candidate) => candidate.name === name && candidate.in === "path");
       assert.ok(parameter, `${expected.path} is missing path parameter ${name}`);
       assert.equal(parameter.required, true);
@@ -137,7 +137,7 @@ test("OpenAPI YAML parses and every operation has structurally valid request and
 
     const responseCodes = Object.keys(operation.responses ?? {});
     assert.ok(responseCodes.some((code) => code.startsWith("2")), `${expected.id} needs a success response`);
-    for (const code of responseCodes) assert.match(code, /^[1-5]\\d\\d$/, `${expected.id} has invalid response code ${code}`);
+    for (const code of responseCodes) assert.match(code, /^[1-5]\d\d$/, `${expected.id} has invalid response code ${code}`);
 
     if (expected.id !== "healthCheck") {
       assert.ok(responseCodes.includes("400"), `${expected.id} must document invalid request identifiers`);
