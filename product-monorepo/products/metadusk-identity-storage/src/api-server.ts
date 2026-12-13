@@ -84,7 +84,7 @@ export function createMisApiServer(options: {
   const audit: AuditWriter = options.audit ?? (async (event) => {
     // Runtime log collection (for example CloudWatch) must retain this stream.
     // Audit payloads intentionally contain identifiers and action metadata only.
-    process.stdout.write(JSON.stringify({ level: "audit", ...event }) + "\\n");
+    process.stdout.write(JSON.stringify({ level: "audit", ...event }) + "\n");
   });
 
   return createServer(async (request, response) => {
