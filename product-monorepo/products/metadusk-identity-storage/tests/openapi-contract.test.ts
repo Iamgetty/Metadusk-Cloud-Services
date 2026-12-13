@@ -1,0 +1,36 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+const openapi = await readFile(new URL("../api/openapi.yaml", import.meta.url), "utf8");
+const server = await readFile(new URL("../src/api-server.ts", import.meta.url), "utf8");
+
+const operations = [
+  { path: "/healthz", method: "get", id: "healthCheck", route: /request\.method === "GET" && request\.url === "\/healthz"/ },
+  { path: "/v1/identities/{identityId}/records", method: "get", id: "listIdentityRecords", route: /request\.method === "GET" && !recordId/ },
+  { path: "/v1/identities/{identityId}/records", method: "post", id: "createIdentityRecord", route: /request\.method === "POST" && !recordId/ },
+  { path: "/v1/identities/{identityId}/records/{recordId}", method: "get", id: "getIdentityRecord", route: /request\.method === "GET" && recordId/ },
+  { path: "/v1/identities/{identityId}/records/{recordId}", method: "put", id: "updateIdentityRecord", route: /request\.method === "PUT" && recordId/ },
+  { path: "/v1/identities/{identityId}/records/{recordId}", method: "delete", id: "deleteIdentityRecord", route: /request\.method === "DELETE" && recordId/ },
+  { path: "/v1/identities/{identityId}/records/{recordId}/restore", method: "post", id: "requestIdentityRecordRestore", route: /request\.method === "POST" && restoreRequestMatch/ },
+  { path: "/v1/restores/{restoreId}", method: "get", id: "getIdentityRecordRestoreStatus", route: /request\.method === "GET" && restoreStatusMatch/ },
+];
+
+test("OpenAPI operations are unique, documented and implemented by the HTTP server", () => {
+  assert.match(openapi, /^openapi: 3\.1\.0$/m);
+  assert.match(openapi, /^security:\s*\n\s+- bearerAuth:/m);
+  const operationIds = [...openapi.matchAll(/^\s+operationId:\s*([A-Za-z0-9_]+)/gm)].map((match) => match[1]);
+  assert.equal(new Set(operationIds).size, operationIds.length, "OpenAPI operationId values must be unique");
+
+  for (const operation of operations) {
+    const pathBlock = openapi.split(`  ${operation.path}:\n`)[1];
+    assert.ok(pathBlock, `OpenAPI path is missing: ${operation.path}`);
+    const nextPath = pathBlock.search(/^  \/[A-Za-z{]/m);
+    const block = nextPath < 0 ? pathBlock : pathBlock.slice(0, nextPath);
+    assert.match(block, new RegExp(`^    ${operation.method}:\\n`, "m"), `OpenAPI method missing: ${operation.method.toUpperCase()} ${operation.path}`);
+    assert.match(block, new RegExp(`operationId: ${operation.id}\\b`));
+    assert.match(block, /'401':/, `Authenticated operation must document 401: ${operation.id}`);
+    assert.match(block, /'429':/, `Operation must document rate/quota limiting: ${operation.id}`);
+    assert.match(server, operation.route, `HTTP handler missing for ${operation.id}`);
+  }
+});
