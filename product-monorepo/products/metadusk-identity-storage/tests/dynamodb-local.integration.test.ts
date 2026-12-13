@@ -9,6 +9,7 @@ import {
 } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbIdentityRecordRepository } from "../src/dynamodb-identity-record-repository.js";
+import { DynamoDbTenantMetadataRepository, TenantControlPlaneService } from "../src/tenant-control-plane.js";
 import { DynamoDbUsageRepository, IdempotencyConflictError } from "../src/usage-metering.js";
 import { DynamoDbWarmStorageMover } from "../src/dynamodb-warm-storage.js";
 import { DynamoDbArchiveManifestRepository } from "../src/storage-archive-manifest.js";
@@ -60,15 +61,24 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
     client.destroy();
   });
 
-  await document.send(new PutCommand({
-    TableName: hotTable,
-    Item: {
-      PK: `TENANT#${tenantId}`, SK: "METADATA", entityType: "MIS_TENANT",
-      tenantId, displayName: "Local Integration Tenant", region: "us-east-1",
-      retentionDays: 365, storageLimitBytes: 100_000, monthlyRequestLimit: 100,
-      status: "ACTIVE", version: 1,
-    },
-  }));
+  const tenantService = new TenantControlPlaneService(
+    new DynamoDbTenantMetadataRepository(document, hotTable),
+    () => new Date("2026-12-13T00:00:00.000Z"),
+    () => "a".repeat(32),
+  );
+  const operator = { actorId: "mcs_operator_local", scopes: ["mcs.mis.tenants.manage"] };
+  const approver = {
+    actorId: "mcs_approver_local",
+    scopes: ["mcs.mis.tenants.manage", "mcs.mis.tenants.approve"],
+  };
+  const provisioned = await tenantService.provision(operator, {
+    displayName: "Local Integration Tenant", region: "us-east-1",
+    retentionDays: 365, storageLimitBytes: 100_000, monthlyRequestLimit: 100,
+  });
+  assert.equal(provisioned.tenantId, tenantId);
+  await tenantService.transition(approver, tenantId, "ACTIVE", 1);
+  const tenantAudit = await tenantService.listAudit(operator, tenantId, 10);
+  assert.deepEqual(tenantAudit.map((event) => event.action), ["TENANT_ACTIVATED", "TENANT_PROVISIONED"]);
 
   const records = new DynamoDbIdentityRecordRepository(document, hotTable);
   const usage = new DynamoDbUsageRepository(document, hotTable);
