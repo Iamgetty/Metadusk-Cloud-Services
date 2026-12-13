@@ -146,7 +146,7 @@ export function createMisInternalControlPlaneServer(options: {
         return;
       }
 
-      const organisationReviewMatch = url.pathname.match(/^\/internal\/v1\/organisation-reviews\/([^/]+)(\/decision)?$/);
+      const organisationReviewMatch = url.pathname.match(/^\/internal\/v1\/organisation-reviews\/([^/]+)(?:\/(decision|resubmit))?$/);
       if (organisationReviewMatch && request.method === "GET" && !organisationReviewMatch[2]) {
         if (!options.organisationReviews) {
           respond(response, 503, { error: "organisation_review_unavailable" });
@@ -156,7 +156,29 @@ export function createMisInternalControlPlaneServer(options: {
         respond(response, 200, { review });
         return;
       }
-      if (organisationReviewMatch && request.method === "POST" && organisationReviewMatch[2] === "/decision") {
+      if (organisationReviewMatch && request.method === "POST" && organisationReviewMatch[2] === "resubmit") {
+        if (!options.organisationReviews) {
+          respond(response, 503, { error: "organisation_review_unavailable" });
+          return;
+        }
+        const body = exactObject(await readBody(request), [
+          "expectedVersion", "organisationName", "legalEntityReference", "accountableContactReference", "servicePurpose",
+          "permittedDataCategories", "residencyRequirement", "crossBorderRestrictions",
+          "retentionRequirement", "legalHoldExpectations", "expectedMonthlyRecords",
+          "expectedMonthlyRequests", "requestedScopes", "evidenceReferences",
+        ]);
+        if (!Number.isSafeInteger(body.expectedVersion) || Number(body.expectedVersion) < 1) {
+          throw Object.assign(new Error("A positive expectedVersion is required."), { statusCode: 400 });
+        }
+        const { expectedVersion, ...intake } = body;
+        const review = await options.organisationReviews.resubmit(
+          context, decodeURIComponent(organisationReviewMatch[1] ?? ""), Number(expectedVersion),
+          intake as unknown as OrganisationReviewIntake,
+        );
+        respond(response, 200, { review });
+        return;
+      }
+      if (organisationReviewMatch && request.method === "POST" && organisationReviewMatch[2] === "decision") {
         if (!options.organisationReviews) {
           respond(response, 503, { error: "organisation_review_unavailable" });
           return;
