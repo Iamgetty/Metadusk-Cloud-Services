@@ -15,6 +15,8 @@ import {
   LifecyclePolicyConflictError,
   type SubmitLifecyclePolicyInput,
 } from "./lifecycle-policy-control-plane.js";
+import type { UsageDeadLetterReplayService } from "./usage-outbox.js";
+import type { UsageReconciliationService } from "./usage-reconciliation.js";
 
 const MAX_BODY_BYTES = 16 * 1024;
 const TENANT_ID = /^tnt_[A-Za-z0-9_-]{16,80}$/;
