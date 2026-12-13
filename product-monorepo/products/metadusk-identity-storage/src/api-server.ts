@@ -12,6 +12,7 @@ import { DuplicateUsageEventError, IdempotencyConflictError, MonthlyRequestQuota
 import { RestoreNotFoundError, RestoreNotRequiredError, type StorageRestoreService } from "./storage-restore-service.js";
 import { RestoreOperationConflictError } from "./storage-restore-ledger.js";
 import type { AuthenticatedTenantContext } from "./types.js";
+import { TenantRateLimitExceededError, type TenantRateLimiter } from "./distributed-rate-limit.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const WINDOW_MS = 60_000;
@@ -96,7 +97,7 @@ function statusFor(error: unknown): number {
   if (error instanceof Error && /restoreDays|requestId is required/.test(error.message)) return 400;
   if (error instanceof Error && /fully archived/.test(error.message)) return 409;
   if (error instanceof VersionConflictError || error instanceof RecordTransitionInProgressError || error instanceof StorageQuotaExceededError || error instanceof IdempotencyConflictError || error instanceof DuplicateUsageEventError || error instanceof ArchiveRestoreRequiredError || error instanceof ArchivedRecordConflictError) return 409;
-  if (error instanceof MonthlyRequestQuotaExceededError) return 429;
+  if (error instanceof MonthlyRequestQuotaExceededError || error instanceof TenantRateLimitExceededError) return 429;
   if (error instanceof TenantNotActiveForUsageError) return 403;
   if (error instanceof InvalidRecordError || (error instanceof Error && /invalid pagination cursor|limit must be/i.test(error.message))) return 400;
   if (error && typeof error === "object" && "statusCode" in error && typeof error.statusCode === "number") return error.statusCode;
@@ -110,6 +111,7 @@ export function createMisApiServer(options: {
   audit?: AuditWriter;
   usage?: Pick<UsageMeteringService, "admitRequest">;
   restoreService?: Pick<StorageRestoreService, "requestRestore" | "getRestoreStatus">;
+  rateLimiter?: TenantRateLimiter;
 }): Server {
   const windows = new Map<string, { start: number; count: number }>();
   const audit: AuditWriter = options.audit ?? (async (event) => {
@@ -158,6 +160,7 @@ export function createMisApiServer(options: {
       }
 
       context = await authenticateBearer(request.headers.authorization, options.verifyToken);
+      await options.rateLimiter?.consume(context.tenantId, new Date(started), MAX_REQUESTS_PER_WINDOW, WINDOW_MS);
       const parsedUrl = new URL(request.url ?? "/", "http://mis.internal");
       const restoreStatusMatch = parsedUrl.pathname.match(/^\/v1\/restores\/([^/]+)$/);
       if (request.method === "GET" && restoreStatusMatch) {
@@ -282,7 +285,7 @@ if (process.env.MIS_API_AUTOSTART === "true") {
   const port = Number(process.env.PORT ?? 8080);
   const service = new IdentityRecordService(createIdentityRecordRepository(), undefined, undefined, createRecordActivityTracker());
   const usage = new UsageMeteringService(createUsageRepository());
-  const server = createMisApiServer({ service, verifyToken: createJwtVerifier(), usage, restoreService: createStorageRestoreService() });
+  const server = createMisApiServer({ service, verifyToken: createJwtVerifier(), usage, restoreService: createStorageRestoreService(), rateLimiter: createTenantRateLimiter() });
   server.listen(port, "0.0.0.0", () => {
     const address = server.address() as AddressInfo;
     process.stdout.write(`MIS API listening on ${address.address}:${address.port}\n`);
