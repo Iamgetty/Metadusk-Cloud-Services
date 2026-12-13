@@ -60,3 +60,8 @@ Safety requirements:
 ## Monthly request-counter reconciliation
 
 `UsageReconciliationService` compares a tenant's monthly `successfulRequests` counter with the count of durable `USAGE_EVENT#` items for that UTC month. It uses a tenant-partition Query with pagination (never a table Scan). Both preview and apply require the tenant to be SUSPENDED and the caller to have the MCS-only `mcs.mis.usage.reconcile` scope. Apply is a conditional transaction checking the exact tenant metadata version and expected old counter before replacing only `successfulRequests`; storage-byte accounting is not changed. A repeated reconciliation is idempotent. Applied reconciliations write an immutable tenant-scoped audit item in the same transaction as the counter repair. The service is exposed only through the private MCS control-plane listener at `POST /internal/v1/tenants/{tenantId}/usage/reconcile`; it is not part of the customer API. No scheduler is configured.
+
+
+## MCS tenant usage reporting
+
+The private MCS control plane exposes `GET /internal/v1/tenants/{tenantId}/usage?month=YYYY-MM` (month defaults to the current UTC month). It requires the dedicated `mcs.mis.usage.read` scope and returns a strongly consistent aggregate projection: tenant status, admitted request count, monthly request allowance/remaining amount, stored payload bytes, and storage allowance/remaining amount. Unlimited quotas are represented as `null` limits and `null` remaining values. The response contains no identity records, record contents or personal data. This is a read-only operator reporting endpoint; it does not change counters, trigger reconciliation, or create billing events. Dashboarding, alert delivery and scheduled drift detection remain separate operational work.
