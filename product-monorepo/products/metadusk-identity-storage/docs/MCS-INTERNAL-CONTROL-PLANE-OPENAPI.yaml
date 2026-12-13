@@ -78,6 +78,32 @@ paths:
         '403': { description: MCS organisation review scope required }
         '404': { description: Review case not found }
         '409': { description: Case is not awaiting information or version conflict }
+  /internal/v1/organisation-reviews/{reviewCaseId}/provision:
+    parameters:
+      - in: path
+        name: reviewCaseId
+        required: true
+        schema: { type: string, pattern: '^orgrev_[A-Za-z0-9_-]{32,64}$' }
+    post:
+      operationId: provisionTenantFromApprovedOrganisationReview
+      description: Atomically marks the approved review PROVISIONED and creates a PROVISIONING tenant with the approved region, retention and quota values plus tenant audit history. Requires mcs.mis.tenants.manage. Tenant activation remains a separate two-person operation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedVersion]
+              properties:
+                expectedVersion: { type: integer, minimum: 1 }
+      responses:
+        '201': { description: Tenant and review state committed atomically }
+        '400': { description: Invalid expected version }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS tenant management scope required }
+        '404': { description: Review case not found }
+        '409': { description: Review is not approved, version conflict or tenant ID collision }
   /internal/v1/organisation-reviews/{reviewCaseId}/decision:
     parameters:
       - in: path
