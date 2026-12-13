@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import {
-  ArchivePayloadCleanupBlockedError,
   DynamoDbStorageTransitionRepository,
 } from "../src/dynamodb-storage-transition.js";
 import type { StorageArchiveDestination } from "../src/storage-transition.js";
@@ -77,13 +76,11 @@ test("commits source transition and archive manifest in one DynamoDB transaction
   assert.equal((manifest.Item as Record<string, unknown>).storageClass, destination);
 });
 
-test("refuses source payload deletion until API archive-read routing is available", async () => {
+test("retains source payload until archive-aware customer reads and rehydration are enabled", async () => {
   const fake = fakeClient();
   const archive = { writeDestination: async () => ({ destinationRef: "ref" }), readDestination: async () => ({ digest: "a".repeat(64) }) };
   const repository = new DynamoDbStorageTransitionRepository(fake.client, "mis-table", archive as never);
-  await assert.rejects(
-    repository.deleteSourcePayload({ transitionId, leaseId: "lease", expectedVersion: 3 }),
-    ArchivePayloadCleanupBlockedError,
-  );
+  const result = await repository.deleteSourcePayload({ transitionId, leaseId: "lease", expectedVersion: 3 });
+  assert.equal(result, "RETAINED");
   assert.equal(fake.commands.length, 0);
 });
