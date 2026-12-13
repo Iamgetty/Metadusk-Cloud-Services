@@ -252,3 +252,16 @@ Required environment values are `MIS_ARCHIVE_BUCKET` and `MIS_ARCHIVE_KMS_KEY_ID
 
 
 Archive references are accepted only in the exact hashed `mis/v1/<tenant-hash>/<identity-hash>/<record-hash>/<transition-hash>.json` form. Deep Archive Expedited retrieval is rejected; Standard is the default restore tier. `MIS_ARCHIVE_KMS_KEY_ID` should be configured with the full KMS key ARN so HeadObject/GetObject encryption identity checks are deterministic.
+
+
+## DynamoDB source transition and archive-manifest transaction
+
+`src/dynamodb-storage-transition.ts` adds the source-side DynamoDB adapter and `createStorageTransitionRepository()` factory:
+
+- A record-scoped lease is stored in the same tenant/identity partition and expires automatically after its bounded lease period. The opaque lease token carries the immutable source identity, record version, transition ID and destination; the worker re-reads and verifies the persisted lease before any commit.
+- After S3 destination verification, one DynamoDB transaction checks lease ownership/expiry and tenant `SUSPENDED` state, conditionally marks the exact source record version as `ARCHIVE_PENDING_CLEANUP`, and writes the tenant-scoped archive manifest with the same transition ID, version, destination, digest and archive reference.
+- The manifest remains `ARCHIVE_PENDING_CLEANUP`; the customer restore manifest reader does not treat it as an archived record.
+- **Source payload deletion is intentionally blocked.** The current customer record API still assumes every record has inline `data`. Removing it now would make GET/list/update/delete behavior unsafe. The adapter throws `ArchivePayloadCleanupBlockedError` after the atomic marker/manifest commit, leaving the original payload available and the durable operation resumable.
+- This is a deliberate safety gate, not a completed tier migration. The next implementation must add an explicit archived-record API representation, read/restore routing and guarded restore rehydration before enabling payload cleanup and changing the manifest to `ARCHIVED`.
+
+No AWS resources were provisioned and no archive objects were written by this code change. Runtime execution still requires separately approved bucket/KMS configuration and an authorized suspended-tenant worker.
