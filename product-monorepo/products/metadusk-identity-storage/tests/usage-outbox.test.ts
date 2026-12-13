@@ -88,11 +88,11 @@ class MemoryOutbox implements UsageOutboxRepository {
     this.items.set(eventId, { ...rest, deliveryStatus: "DELIVERED" });
     return true;
   }
-  async releaseForRetry(_tenantId: string, eventId: string, leaseId: string, _at: string, _retryAt: string) {
+  async releaseForRetry(_tenantId: string, eventId: string, leaseId: string, _at: string, retryAt: string, deadLetter: boolean) {
     const current = this.items.get(eventId);
     if (!current || current.deliveryStatus !== "PROCESSING" || current.leaseId !== leaseId) return false;
     const { leaseId: _leaseId, leaseUntil: _leaseUntil, ...rest } = current;
-    this.items.set(eventId, { ...rest, deliveryStatus: "PENDING" });
+    this.items.set(eventId, { ...rest, deliveryStatus: deadLetter ? "DEAD_LETTER" : "PENDING", ...(deadLetter ? {} : { nextAttemptAt: retryAt }) });
     return true;
   }
 }
@@ -106,7 +106,7 @@ test("runner delivers and marks events delivered", async () => {
     createLeaseId: () => "lease_000000001",
   });
   const result = await runner.runTenant(tenantId);
-  assert.deepEqual(result, { discovered: 1, claimed: 1, delivered: 1, failed: 0, leaseLost: 0 });
+  assert.deepEqual(result, { discovered: 1, claimed: 1, delivered: 1, failed: 0, leaseLost: 0, deadLettered: 0 });
   assert.deepEqual(delivered, [event().eventId]);
   assert.equal(repository.items.get(event().eventId)?.deliveryStatus, "DELIVERED");
 });
@@ -121,6 +121,7 @@ test("runner releases failed delivery for retry without marking delivered", asyn
   const result = await runner.runTenant(tenantId);
   assert.equal(result.failed, 1);
   assert.equal(repository.items.get(event().eventId)?.deliveryStatus, "PENDING");
+  assert.equal(repository.items.get(event().eventId)?.nextAttemptAt, "2026-12-13T00:00:01.000Z");
 });
 
 test("runner validates tenant batch and lease configuration", async () => {
@@ -128,4 +129,18 @@ test("runner validates tenant batch and lease configuration", async () => {
   assert.throws(() => new UsageOutboxRunner(repository, { async deliver() {} }, { batchSize: 101 }));
   const runner = new UsageOutboxRunner(repository, { async deliver() {} });
   await assert.rejects(runner.runTenant("not-a-tenant"), /tenantId is invalid/);
+});
+
+
+test("runner dead-letters events after the configured maximum attempts", async () => {
+  const repository = new MemoryOutbox();
+  repository.items.set(event().eventId, { ...event(), attempts: 2 });
+  const runner = new UsageOutboxRunner(repository, { async deliver() { throw new Error("permanent sink failure"); } }, {
+    maxAttempts: 2,
+    now: () => new Date("2026-12-13T00:00:00.000Z"),
+    createLeaseId: () => "lease_000000003",
+  });
+  const result = await runner.runTenant(tenantId);
+  assert.equal(result.deadLettered, 1);
+  assert.equal(repository.items.get(event().eventId)?.deliveryStatus, "DEAD_LETTER");
 });
