@@ -142,7 +142,7 @@ test("private MCS API submits lifecycle policy and enforces independent approval
       throw new Error("Unexpected command");
     },
   } as unknown as DynamoDBDocumentClient;
-  const lifecyclePolicies = new DynamoDbLifecyclePolicyControlPlane(client);
+  const lifecyclePolicies = new DynamoDbLifecyclePolicyControlPlane(client, "mis-table");
   const tenantService = new TenantControlPlaneService(
     new MemoryTenantRepository(),
     () => new Date("2026-12-13T00:00:00.000Z"),
