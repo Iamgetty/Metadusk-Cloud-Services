@@ -13,6 +13,8 @@ export interface UsageEvent {
   readonly operation: MeteredOperation;
   readonly occurredAt: string;
   readonly storageDeltaBytes: number;
+  /** SHA-256 of the canonical method, path, precondition and request body. */
+  readonly requestFingerprint?: string;
 }
 export interface UsageSnapshot {
   readonly tenantId: string;
@@ -59,6 +61,9 @@ function validateEvent(event: UsageEvent): void {
   }
   if (!Number.isSafeInteger(event.storageDeltaBytes) || event.storageDeltaBytes < -1_000_000_000_000 || event.storageDeltaBytes > 1_000_000_000_000) {
     throw new InvalidUsageEventError("storageDeltaBytes is outside the supported range.");
+  }
+  if (event.requestFingerprint !== undefined && !/^[a-f0-9]{64}$/.test(event.requestFingerprint)) {
+    throw new InvalidUsageEventError("requestFingerprint must be a lowercase SHA-256 digest.");
   }
   monthOf(event.occurredAt);
 }
@@ -152,7 +157,8 @@ export class DynamoDbUsageRepository implements UsageRepository {
           ConsistentRead: true,
         }));
         if (existing.Item) {
-          if (existing.Item.operation !== event.operation || existing.Item.month !== month) throw new IdempotencyConflictError();
+          if (existing.Item.operation !== event.operation || existing.Item.month !== month ||
+              (existing.Item.requestFingerprint ?? null) !== (event.requestFingerprint ?? null)) throw new IdempotencyConflictError();
           return "duplicate";
         }
         const [latestMetadata, monthly] = await Promise.all([
