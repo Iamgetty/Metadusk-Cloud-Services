@@ -9,6 +9,12 @@ servers:
 security:
   - bearerAuth: []
 paths:
+  /healthz:
+    get:
+      operationId: healthCheck
+      security: []
+      responses:
+        '200': { description: Service health }
   /v1/identities/{identityId}/records:
     parameters:
       - in: path
@@ -17,7 +23,7 @@ paths:
         schema: { type: string, minLength: 8, maxLength: 128 }
     post:
       operationId: createIdentityRecord
-      description: Tenant is resolved from validated server-side authentication claims, never from request data.
+      description: Tenant is resolved from verified server-side JWT claims, never from request data.
       requestBody:
         required: true
         content:
@@ -29,7 +35,8 @@ paths:
         '401': { description: Unauthenticated }
         '403': { description: Not authorized }
         '409': { description: Identifier conflict }
-        '413': { description: Request body too large }\n        '429': { description: Rate limited }
+        '413': { description: Request body too large }
+        '429': { description: Rate limited }
   /v1/identities/{identityId}/records/{recordId}:
     parameters:
       - in: path
@@ -67,6 +74,8 @@ paths:
         '403': { description: Not authorized }
         '404': { description: Not found }
         '409': { description: Version conflict }
+        '413': { description: Request body too large }
+        '428': { description: If-Match precondition required }
         '429': { description: Rate limited }
     delete:
       operationId: deleteIdentityRecord
@@ -82,11 +91,13 @@ paths:
         '403': { description: Not authorized }
         '404': { description: Not found }
         '409': { description: Version conflict }
+        '428': { description: If-Match precondition required }
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
+      bearerFormat: JWT
   schemas:
     IdentityRecordInput:
       type: object
