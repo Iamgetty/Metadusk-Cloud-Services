@@ -92,7 +92,12 @@ export class DynamoDbLifecyclePolicyControlPlane {
         Key: key,
         ConsistentRead: true,
       }));
-      if (!existing.Item || existing.Item.version !== input.expectedVersion) {
+      if (!existing.Item ||
+          existing.Item.entityType !== "MIS_LIFECYCLE_POLICY" ||
+          existing.Item.tenantId !== tenantId ||
+          existing.Item.identityId !== input.identityId ||
+          existing.Item.recordId !== input.recordId ||
+          existing.Item.version !== input.expectedVersion) {
         throw new LifecyclePolicyConflictError();
       }
       createdAt = String(existing.Item.createdAt ?? timestamp);
@@ -172,7 +177,12 @@ export class DynamoDbLifecyclePolicyControlPlane {
       ConsistentRead: true,
     }));
     const current = currentResult.Item;
-    if (!current || current.version !== input.expectedVersion ||
+    if (!current ||
+        current.entityType !== "MIS_LIFECYCLE_POLICY" ||
+        current.tenantId !== tenantId ||
+        current.identityId !== input.identityId ||
+        current.recordId !== input.recordId ||
+        current.version !== input.expectedVersion ||
         current.approvalStatus !== "PENDING") {
       throw new LifecyclePolicyConflictError();
     }
@@ -243,7 +253,9 @@ export class DynamoDbLifecyclePolicyControlPlane {
   }
 
   private requireScope(context: McsLifecycleOperatorContext, scope: string): void {
-    if (!context?.tenantId || !context.subjectId) throw new LifecyclePolicyAuthorizationError();
+    if (!context?.tenantId || !context.subjectId || !Array.isArray(context.scopes)) {
+      throw new LifecyclePolicyAuthorizationError();
+    }
     assertOpaqueId(context.tenantId, "tenantId");
     if (!context.scopes.includes(scope)) throw new LifecyclePolicyAuthorizationError();
   }
