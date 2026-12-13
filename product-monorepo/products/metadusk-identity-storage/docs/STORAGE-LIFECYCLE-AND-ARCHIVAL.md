@@ -1,0 +1,77 @@
+# MIS Storage Lifecycle and Archival Architecture
+
+**Status:** Approved product direction; policy evaluator implemented, data movement and cloud resources not implemented.
+**Owner:** Metadusk Cloud Services (MCS)
+
+## Storage tiers
+
+| Tier | AWS storage | Purpose |
+|---|---|---|
+| Hot | DynamoDB Standard table | Active records and frequent API reads/writes |
+| Warm | Separate DynamoDB Standard-IA table | Infrequently accessed records that still need DynamoDB millisecond access |
+| Cold | Amazon S3 Glacier storage class | Long-term archive where retrieval latency and restore workflow are acceptable |
+
+**Important DynamoDB constraint:** table class applies to an entire DynamoDB table, not individual items. Standard and Standard-IA records cannot be mixed as per-item classes inside one table. If MIS operates both DynamoDB classes, warm records must be moved to a separately configured Standard-IA table (or a separately approved table design). Do not change the class of the existing operational table as a substitute for per-record tiering.
+
+The existing `mis-identity-records` table remains the hot operational store unless a reviewed migration explicitly changes that decision. The reported table configuration has not been independently inspected.
+
+## Lifecycle rules
+
+The policy evaluator in `src/storage-lifecycle.ts` is deterministic and does not read or write AWS resources.
+
+- A trusted last-access timestamp is required. Missing access history fails closed; creation/update timestamps are not silently treated as proof of last access.
+- MCS must approve archival for the record/tenant policy.
+- Legal holds block all tier transitions.
+- Expired retention routes to deletion/legal-review workflow, never to archival as a way to evade deletion.
+- Raw identity documents are excluded until a separate object-storage design covers malware scanning, encryption, access authorization and retention.
+- Inactivity thresholds are tenant/service policy inputs, not hard-coded commercial promises.
+- Cold destination is explicitly selected from supported Glacier storage classes.
+- A lifecycle transition must preserve tenant and identity ownership, record version, schema version, integrity metadata and audit history.
+
+## Required safe movement protocol (not yet implemented)
+
+For DynamoDB Standard → Standard-IA or DynamoDB → S3 Glacier:
+
+1. Verify tenant is suspended or use a concurrency-safe lifecycle lock/version condition that prevents mutation during movement.
+2. Read source record strongly consistently and capture its version plus canonical payload digest.
+3. Write destination with tenant-scoped encryption and immutable transition metadata.
+4. Read/verify destination and compare digest, byte count, tenant, identity, record ID and version.
+5. Commit a conditional source tombstone/transition marker only if source version is unchanged.
+6. Remove source payload only after destination verification and conditional transition commit.
+7. Record a durable lifecycle event and audit evidence. Make each stage idempotent and resumable after crashes.
+8. Keep a restore manifest mapping opaque record identity to destination locator without exposing bucket keys to clients.
+
+Never delete the source before destination verification. Failed or conflicting transitions remain recoverable and visible to operators.
+
+## Restore contract (not yet implemented)
+
+- Customer requests restoration through MIS HTTPS API; customers never receive S3, Glacier or DynamoDB credentials.
+- MCS authorizes the request against verified tenant context, retention policy and service plan.
+- Restore is asynchronous with opaque operation ID and states REQUESTED, RESTORING, AVAILABLE, FAILED, EXPIRED.
+- Glacier retrieval time and cost vary by storage class and retrieval option; MIS must disclose the selected class and estimate before initiating a billable retrieval.
+- Restored data is revalidated against integrity manifest and tenant ownership before becoming readable.
+- Restore does not silently overwrite a newer active record. Version conflicts require explicit reconciliation.
+- Temporary restored copies have a defined expiry and secure cleanup process.
+
+## Security and privacy
+
+Tenant identity always comes from verified server-side authentication context. Encryption keys, bucket names, object keys and AWS credentials are never returned to customers. Use tenant-aware authorization, least-privilege workload roles, TLS, encryption at rest, audit trails and access monitoring. Apply retention, legal holds, export, deletion and backup policies consistently across tiers and replicas.
+
+Never archive passwords/hashes, MFA/recovery secrets, private signing keys, access/session tokens or equivalent authentication secrets. Glacier is not a substitute for backup, legal retention policy or verified deletion.
+
+## Implementation status and next work
+
+Implemented:
+- Pure policy evaluator with thresholds, explicit archival approval, legal-hold and retention handling, raw-document exclusion and fail-closed missing access history.
+- Unit tests for transition eligibility and safety boundaries.
+
+Outstanding:
+- Trusted last-access event capture and reconciliation.
+- Tenant policy persistence/versioning and MCS approval workflow.
+- Separate Standard-IA table design and reviewed infrastructure-as-code.
+- S3 bucket, encryption/key policy, object layout, lifecycle/retention controls and Glacier retrieval configuration.
+- Idempotent copy/verify/commit/delete transition worker and durable operation ledger.
+- Restore API, asynchronous state machine, cost disclosure, integrity verification and cleanup.
+- Cross-tier export/deletion, backup/restore and failure-injection tests.
+
+No AWS resources, tables, buckets, IAM policies, queues, schedulers or paid retrievals have been created by this implementation.
