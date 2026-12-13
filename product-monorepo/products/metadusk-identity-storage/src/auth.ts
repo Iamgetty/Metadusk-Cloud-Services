@@ -105,8 +105,8 @@ export function mcsOperatorContextFromClaims(claims: JWTPayload): McsOperatorCon
     : typeof rawScopes === "string"
       ? rawScopes.split(/\s+/).filter(Boolean)
       : [];
-  if (!actorId || actorId.length > 128 || !scopes.includes("mcs.mis.tenants.manage")) {
-    throw new AuthenticationError("MCS tenant-management authorization is required.");
+  if (!actorId || actorId.length > 128) {
+    throw new AuthenticationError("MCS token is missing a valid subject.");
   }
   return { actorId, scopes };
 }
