@@ -5,6 +5,7 @@ import { DynamoDbTenantMetadataRepository } from "./tenant-control-plane.js";
 import { DynamoDbUsageRepository } from "./usage-metering.js";
 import { DynamoDbUsageOutboxRepository } from "./usage-outbox.js";
 import { DynamoDbLifecycleOperationLedger } from "./lifecycle-operation-ledger.js";
+import { DynamoDbRecordActivityTracker } from "./record-activity.js";
 
 function createDocumentClient(): DynamoDBDocumentClient {
   const region = process.env.AWS_REGION ?? "eu-north-1";
