@@ -9,7 +9,7 @@
 | Tier | Intended AWS storage | Purpose | Current implementation |
 |---|---|---|---|
 | Hot | DynamoDB Standard | Active records and frequent reads/writes | Existing repository adapter |
-| Warm | Separate DynamoDB Standard-IA table | Infrequent records requiring DynamoDB millisecond access | Design only; adapter/table not implemented |
+| Warm | Separate DynamoDB Standard-IA table | Infrequent records requiring DynamoDB millisecond access | Atomic mover and verified GET/list read-through implemented; table/IaC and AWS qualification pending |
 | Cold | S3 Glacier storage class | Long-term archive with asynchronous restore where required | S3 adapter and restore workflow primitives implemented; AWS resources not provisioned |
 
 DynamoDB table class applies to the entire table, not individual items. Standard and Standard-IA cannot be selected per item within one table. Warm storage therefore requires a separate table and a reviewed cross-table movement protocol. The existing `mis-identity-records` table remains the intended hot store unless a separately reviewed migration changes that decision. Its actual AWS configuration has not been independently inspected.
@@ -28,7 +28,7 @@ DynamoDB table class applies to the entire table, not individual items. Standard
 
 Legal holds block transitions. Expired retention routes to deletion/legal review, not archival. Raw identity documents remain excluded until a separately approved object-storage design exists. Missing activity markers fail closed.
 
-## Cold archive adapter implemented
+## Warm DynamoDB tier implementation\n\n\`src/dynamodb-warm-storage.ts\` moves an individual record payload from the hot table to a separate warm table in one DynamoDB transaction. The warm payload is written with a canonical digest and transition ID; the hot table retains a metadata-only pointer under the original record key. This preserves the existing hot-table identity-partition Query and cursor ordering, so list pagination does not need to merge two independent table streams.\n\nThe customer repository reads the hot pointer, fetches the warm payload by the same PK/SK, and verifies tenant, identity, record ID, version, transition ID and canonical digest before returning it. GET and list share this verified read-through path. A missing or corrupt warm payload fails closed. Updates/deletes of warm-tier records remain blocked until the safe rehydration path is implemented.\n\nThe warm table must be a separate table configured as DynamoDB `STANDARD_INFREQUENT_ACCESS` by reviewed IaC. Both tables must be in the same AWS account and region for the atomic transaction. Set `MIS_WARM_IDENTITY_RECORDS_TABLE` only after the table exists and its IAM permissions are approved. No warm table has been provisioned or AWS integration tested.\n\n## Cold archive adapter implemented
 
 `src/s3-glacier-archive-store.ts`:
 - Supports S3 Glacier Instant Retrieval, Flexible Retrieval and Deep Archive.
