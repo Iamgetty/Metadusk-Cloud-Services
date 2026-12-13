@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { GetCommand, QueryCommand, TransactWriteCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { McsOperatorContext } from "./auth.js";
 
@@ -44,12 +45,13 @@ export class DynamoDbUsageReconciliationRepository {
       const page = await this.client.send(new QueryCommand({
         TableName: this.tableName,
         KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
-        FilterExpression: "#month = :month",
-        ExpressionAttributeNames: { "#month": "month" },
+        FilterExpression: "#month = :month AND #entityType = :eventType",
+        ExpressionAttributeNames: { "#month": "month", "#entityType": "entityType" },
         ExpressionAttributeValues: {
           ":pk": `TENANT#${tenantId}`,
           ":prefix": "USAGE_EVENT#",
           ":month": month,
+          ":eventType": "MIS_USAGE_EVENT",
         },
         ConsistentRead: true,
         Limit: 100,
@@ -75,6 +77,7 @@ export class DynamoDbUsageReconciliationRepository {
     readonly tenantId: string;
     readonly month: string;
     readonly tenantVersion: number;
+    readonly actorId: string;
     readonly expectedRecordedCount: number;
     readonly eventCount: number;
   }): Promise<void> {
@@ -100,6 +103,24 @@ export class DynamoDbUsageReconciliationRepository {
                 ":eventCount": input.eventCount,
                 ":expected": input.expectedRecordedCount,
               },
+            },
+          },
+          {
+            Put: {
+              TableName: this.tableName,
+              Item: {
+                PK: `TENANT#${input.tenantId}`,
+                SK: `USAGE_RECONCILIATION#${input.month}#${randomUUID()}`,
+                entityType: "MIS_USAGE_RECONCILIATION",
+                tenantId: input.tenantId,
+                month: input.month,
+                previousCount: input.expectedRecordedCount,
+                reconciledCount: input.eventCount,
+                drift: input.eventCount - input.expectedRecordedCount,
+                appliedBy: input.actorId,
+                appliedAt: new Date().toISOString(),
+              },
+              ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)",
             },
           },
         ],
@@ -130,6 +151,7 @@ export class UsageReconciliationService {
       await this.repository.apply({
         tenantId, month,
         tenantVersion: inspected.tenantVersion,
+        actorId: context.actorId,
         expectedRecordedCount: inspected.recordedCount,
         eventCount: inspected.eventCount,
       });
