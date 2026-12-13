@@ -33,6 +33,12 @@ export function validateCreateRecordInput(input: CreateIdentityRecordInput): voi
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new InvalidRecordError("Request body must be an object.");
   }
+  const allowedFields = new Set(["recordType", "schemaVersion", "data"]);
+  for (const key of Object.keys(input)) {
+    if (!allowedFields.has(key)) {
+      throw new InvalidRecordError(`Unexpected request field: ${key}`);
+    }
+  }
   if (typeof input.recordType !== "string" || !/^[A-Z][A-Z0-9_]{1,63}$/.test(input.recordType)) {
     throw new InvalidRecordError("recordType must be an uppercase identifier.");
   }
