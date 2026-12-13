@@ -244,3 +244,8 @@ Implemented in `src/s3-glacier-archive-store.ts` and exposed through `createS3Gl
 Required environment values are `MIS_ARCHIVE_BUCKET` and `MIS_ARCHIVE_KMS_KEY_ID`; see `.env.example`. MCS must approve bucket policy, KMS key policy, versioning, retention/Object Lock requirements, lifecycle rules, logging and least-privilege workload permissions before configuration.
 
 **Remaining:** concrete DynamoDB source/lease adapter, atomic archive-manifest creation during source transition, Glacier restore worker integration with the restore ledger, retrieval-cost estimation/disclosure, warm Standard-IA table adapter and infrastructure-as-code. No S3 bucket, KMS key, IAM policy or paid retrieval has been created.
+
+
+**Integrity refinement:** the S3 adapter conforms to the lifecycle transition repository port, requires the expected record version during HeadObject verification, and checks restored object tenant/identity/record/version, SHA-256 body checksum, canonical payload digest and SSE-KMS key identity. Glacier Deep Archive explicitly rejects Expedited retrieval tier.
+
+**Verification:** CI run #202 passed on `19d4a67cce2d10ad1d2462a8da2d06699ac352d3` (type-check, production build and full test suite).
