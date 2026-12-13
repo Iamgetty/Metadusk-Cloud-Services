@@ -90,9 +90,10 @@ export function projectMcsAuditRecord(record: MisDynamoStreamRecord): McsAuditDe
   const storageLimitBytes = nullableNumberValue(image, "storageLimitBytes");
   const monthlyRequestLimit = nullableNumberValue(image, "monthlyRequestLimit");
   const version = numberValue(image, "version") ?? numberValue(image, "policyVersion");
-  const action = stringValue(image, "action") ?? (entityType === "MIS_USAGE_RECONCILIATION" ? "USAGE_RECONCILIATION_APPLIED" : undefined);
-  const actorId = stringValue(image, "actorId") ?? stringValue(image, "appliedBy");
-  const occurredAt = stringValue(image, "occurredAt") ?? stringValue(image, "appliedAt");
+  const action = stringValue(image, "action") ?? (entityType === "MIS_USAGE_RECONCILIATION" ? "USAGE_RECONCILIATION_APPLIED" :
+    entityType === "MIS_USAGE_DEAD_LETTER_REPLAY" ? "USAGE_DEAD_LETTER_REPLAYED" : undefined);
+  const actorId = stringValue(image, "actorId") ?? stringValue(image, "appliedBy") ?? stringValue(image, "replayedBy");
+  const occurredAt = stringValue(image, "occurredAt") ?? stringValue(image, "appliedAt") ?? stringValue(image, "replayedAt");
   const tenantId = stringValue(image, "tenantId");
   const reviewCaseId = stringValue(image, "reviewCaseId");
   const status = stringValue(image, "status");
