@@ -83,6 +83,13 @@ export class StorageRestoreService {
       throw new Error("restoreDays must be an integer between 1 and 30.");
     }
 
+    const restoreId = "restore_" + createHash("sha256")
+      .update(tenantId + "\u0000" + input.requestId, "utf8")
+      .digest("hex")
+      .slice(0, 32);
+    const existing = await this.ledger.get(tenantId, restoreId);
+    if (existing) return this.toView(existing);
+
     const manifest = await this.manifests.get({
       tenantId,
       identityId: input.identityId,
@@ -100,10 +107,6 @@ export class StorageRestoreService {
       throw new Error("Restore can only be requested for a fully archived record.");
     }
 
-    const restoreId = "restore_" + createHash("sha256")
-      .update(tenantId + "\u0000" + input.requestId, "utf8")
-      .digest("hex")
-      .slice(0, 32);
     const operation = await this.ledger.create({
       tenantId,
       restoreId,
