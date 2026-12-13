@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { authenticateBearer, AuthenticationError, createJwtVerifier, type TokenVerifier } from "./auth.js";
 import { IdentityRecordService, RecordNotFoundError, VersionConflictError } from "./identity-record-service.js";
+import { StorageQuotaExceededError } from "./dynamodb-identity-record-repository.js";
 import { InvalidRecordError } from "./validation.js";
 import type { CreateIdentityRecordInput } from "./types.js";
 import { createIdentityRecordRepository } from "./create-repository.js";
@@ -68,7 +69,7 @@ function expectedVersion(request: IncomingMessage): number {
 function statusFor(error: unknown): number {
   if (error instanceof AuthenticationError) return 401;
   if (error instanceof RecordNotFoundError) return 404;
-  if (error instanceof VersionConflictError) return 409;
+  if (error instanceof VersionConflictError || error instanceof StorageQuotaExceededError) return 409;
   if (error instanceof InvalidRecordError || (error instanceof Error && /invalid pagination cursor|limit must be/i.test(error.message))) return 400;
   if (error && typeof error === "object" && "statusCode" in error && typeof error.statusCode === "number") return error.statusCode;
   if (error instanceof Error && /scope is required|not authorized/i.test(error.message)) return 403;
@@ -166,7 +167,7 @@ export function createMisApiServer(options: {
         await audit({ event: "request.denied", ...(context ? { tenantId: context.tenantId, subjectId: context.subjectId } : {}), requestId: id, timestamp: new Date().toISOString() }).catch(() => undefined);
       }
       writeJson(response, status, {
-        error: status === 500 ? "internal_error" : status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status === 409 ? "version_conflict" : status === 413 ? "payload_too_large" : status === 429 ? "rate_limited" : status === 428 ? "precondition_required" : "invalid_request",
+        error: status === 500 ? "internal_error" : status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status === 409 ? (error instanceof StorageQuotaExceededError ? "storage_quota_exceeded" : "version_conflict") : status === 413 ? "payload_too_large" : status === 429 ? "rate_limited" : status === 428 ? "precondition_required" : "invalid_request",
         requestId: id,
       });
     }
