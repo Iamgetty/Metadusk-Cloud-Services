@@ -31,10 +31,12 @@ test("private MCS control plane authenticates, provisions, reads and transitions
   const server = createMisInternalControlPlaneServer({
     tenants: service,
     verifyMcsToken: async (token) => {
-      if (token !== "mcs-valid" && token !== "mcs-no-scope") throw new Error("invalid token");
+      if (token !== "mcs-valid" && token !== "mcs-no-scope" && token !== "mcs-approver") throw new Error("invalid token");
       return {
-        sub: "mcs_operator_01",
-        scope: token === "mcs-valid" ? "mcs.mis.tenants.manage" : "mcs.mis.tenants.read",
+        sub: token === "mcs-approver" ? "mcs_reviewer_02" : "mcs_operator_01",
+        scope: token === "mcs-approver"
+          ? "mcs.mis.tenants.manage mcs.mis.tenants.approve"
+          : token === "mcs-valid" ? "mcs.mis.tenants.manage" : "mcs.mis.tenants.read",
       };
     },
     audit: async (event) => { audit.push(event.action); },
@@ -76,11 +78,13 @@ test("private MCS control plane authenticates, provisions, reads and transitions
 
   const activated = await fetch(`${base}/internal/v1/tenants/${tenantId}/status`, {
     method: "PATCH",
-    headers: { authorization: "Bearer mcs-valid", "content-type": "application/json" },
+    headers: { authorization: "Bearer mcs-approver", "content-type": "application/json" },
     body: JSON.stringify({ status: "ACTIVE", expectedVersion: 1 }),
   });
   assert.equal(activated.status, 200);
-  assert.equal((await activated.json() as { tenant: TenantMetadata }).tenant.status, "ACTIVE");
+  const activatedTenant = (await activated.json() as { tenant: TenantMetadata }).tenant;
+  assert.equal(activatedTenant.status, "ACTIVE");
+  assert.equal(activatedTenant.approvedBy, "mcs_reviewer_02");
 
   const stale = await fetch(`${base}/internal/v1/tenants/${tenantId}/status`, {
     method: "PATCH",
