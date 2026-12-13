@@ -16,6 +16,7 @@ The current repository adapter requires only:
 - `dynamodb:PutItem`
 - `dynamodb:DeleteItem`
 - `dynamodb:Query` (for tenant/identity-partition record pagination)
+- `dynamodb:TransactWriteItems` (for atomic usage event and aggregate updates)
 
 Scope these actions to the exact MIS table ARN. No `Scan`, `UpdateTable`, index, backup or administrative permissions are required by the current adapters. Tenant metadata uses the same table with a separate `TENANT#<tenant-id>` partition and does not require a new table or index. Add permissions only alongside a reviewed feature and tests.
 
