@@ -76,11 +76,76 @@ test("commits source transition and archive manifest in one DynamoDB transaction
   assert.equal((manifest.Item as Record<string, unknown>).storageClass, destination);
 });
 
-test("retains source payload until archive-aware customer reads and rehydration are enabled", async () => {
-  const fake = fakeClient();
+test("verifies archive destination then atomically removes source payload and marks manifest archived", async () => {
+  const leaseId = Buffer.from(JSON.stringify({ tenantId, identityId, recordId, transitionId, expectedVersion: 3, destination }), "utf8").toString("base64url") + ".lease";
+  const source = {
+    PK: `TENANT#${tenantId}#IDENTITY#${identityId}`, SK: `RECORD#${recordId}`,
+    entityType: "IDENTITY_RECORD", tenantId, identityId, recordId, version: 3,
+    data: { displayName: "Source payload" }, storageState: "ARCHIVE_PENDING_CLEANUP",
+    archiveRef: "mis/v1/a.json", archiveDigest: "a".repeat(64), archiveTransitionId: transitionId,
+    archiveStorageClass: destination,
+  };
+  const manifest = {
+    PK: `TENANT#${tenantId}`, SK: `LIFECYCLE_ARCHIVE#IDENTITY#${identityId}#RECORD#${recordId}`,
+    entityType: "MIS_ARCHIVE_MANIFEST", tenantId, identityId, recordId, recordVersion: 3,
+    archiveRef: source.archiveRef, digest: source.archiveDigest, transitionId,
+    storageClass: destination, state: "ARCHIVE_PENDING_CLEANUP",
+  };
+  const lease = {
+    PK: source.PK, SK: `LIFECYCLE_LEASE#RECORD#${recordId}`,
+    leaseId, leaseUntil: 2_000_000_000, transitionId, expectedVersion: 3,
+  };
+  const commands: Array<{ name: string; input: Record<string, unknown> }> = [];
+  const client = {
+    async send(command: { constructor: { name: string }; input: Record<string, unknown> }) {
+      const name = command.constructor.name, input = command.input;
+      commands.push({ name, input });
+      if (name === "GetCommand") {
+        const key = input.Key as Record<string, unknown>;
+        if (key.SK === lease.SK) return { Item: lease };
+        if (key.SK === source.SK) return { Item: source };
+        if (key.SK === manifest.SK) return { Item: manifest };
+      }
+      if (name === "TransactWriteCommand") return {};
+      throw new Error("Unexpected command: " + name);
+    },
+  };
+  const archive = {
+    async writeDestination() { return { destinationRef: source.archiveRef }; },
+    async readDestination() { return { digest: source.archiveDigest }; },
+  };
+  const repository = new DynamoDbStorageTransitionRepository(
+    client as unknown as DynamoDBDocumentClient, "mis-table", archive as never,
+    () => new Date("2026-12-13T00:00:00.000Z"),
+  );
+  const result = await repository.deleteSourcePayload({ transitionId, leaseId, expectedVersion: 3 });
+  assert.equal(result, "DELETED");
+  const transaction = commands.find((command) => command.name === "TransactWriteCommand");
+  assert.ok(transaction);
+  const items = transaction.input.TransactItems as Array<Record<string, unknown>>;
+  assert.equal(items.length, 4);
+  const sourceUpdate = items.find((item) => "Update" in item && (item.Update as Record<string, unknown>).Key === undefined);
+  assert.ok(sourceUpdate);
+  assert.ok(items.some((item) => "Update" in item && String((item.Update as Record<string, unknown>).UpdateExpression).includes("archiveCleanedAt")));
+});
+
+test("reads an already-cleaned source as a transitioned archive pointer for crash recovery", async () => {
+  const archived = {
+    PK: `TENANT#${tenantId}#IDENTITY#${identityId}`, SK: `RECORD#${recordId}`,
+    entityType: "IDENTITY_RECORD", tenantId, identityId, recordId, version: 3,
+    storageState: "ARCHIVED", archiveRef: "mis/v1/a.json",
+    archiveDigest: "a".repeat(64), archiveTransitionId: transitionId,
+  };
+  const client = {
+    async send(command: { constructor: { name: string } }) {
+      if (command.constructor.name === "GetCommand") return { Item: archived };
+      throw new Error("Unexpected command");
+    },
+  };
   const archive = { writeDestination: async () => ({ destinationRef: "ref" }), readDestination: async () => ({ digest: "a".repeat(64) }) };
-  const repository = new DynamoDbStorageTransitionRepository(fake.client, "mis-table", archive as never);
-  const result = await repository.deleteSourcePayload({ transitionId, leaseId: "lease", expectedVersion: 3 });
-  assert.equal(result, "RETAINED");
-  assert.equal(fake.commands.length, 0);
+  const repository = new DynamoDbStorageTransitionRepository(client as unknown as DynamoDBDocumentClient, "mis-table", archive as never);
+  const source = await repository.readSource({ tenantId, identityId, recordId });
+  assert.equal(source?.state, "TRANSITIONED");
+  assert.equal(source?.digest, "a".repeat(64));
+  assert.deepEqual(source?.record.data, {});
 });
