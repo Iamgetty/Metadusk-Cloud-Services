@@ -19,7 +19,7 @@ export interface StorageLifecycleCandidate {
   readonly recordId: string;
   readonly currentTier: MisStorageTier;
   readonly createdAt: string;
-  readonly lastAccessedAt?: string;
+  readonly lastActivityAt?: string;
   readonly legalHold: boolean;
   readonly retentionExpired: boolean;
   readonly archivalApproved: boolean;
@@ -51,7 +51,7 @@ function validDays(value: number, field: string): void {
 
 /**
  * Pure policy evaluator. It does not move data or access AWS.
- * Callers must supply a trusted last-access timestamp; absent access history
+ * Callers must supply a trusted last-activity timestamp; absent access history
  * deliberately prevents an age-based transition.
  */
 export function evaluateStorageLifecycle(
@@ -82,10 +82,10 @@ export function evaluateStorageLifecycle(
     return { action: "NOOP", reason: "Raw identity documents require a separately approved object-storage and scanning design." };
   }
 
-  if (!candidate.lastAccessedAt) {
-    return { action: "NOOP", reason: "No trusted last-access timestamp is available; age-based archival is not safe." };
+  if (!candidate.lastActivityAt) {
+    return { action: "NOOP", reason: "No trusted last-activity timestamp is available; age-based archival is not safe." };
   }
-  const lastAccessed = validTimestamp(candidate.lastAccessedAt, "lastAccessedAt");
+  const lastAccessed = validTimestamp(candidate.lastActivityAt, "lastActivityAt");
   validTimestamp(candidate.createdAt, "createdAt");
   if (lastAccessed > now.getTime()) {
     return { action: "NOOP", reason: "Last-access timestamp is in the future; investigate clock or event integrity." };
