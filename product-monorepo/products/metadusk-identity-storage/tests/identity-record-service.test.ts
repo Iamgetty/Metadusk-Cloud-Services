@@ -69,3 +69,38 @@ test("read and write scopes remain separate", async () => {
     "record_0001",
   ), /Read scope is required/);
 });
+
+
+test("records lifecycle activity for create, read, list and update", async () => {
+  const repository = new IsolationRepository();
+  repository.returnedRecord = record(tenantA);
+  repository.returnedItems = [record(tenantA)];
+  const events: Array<{ tenantId: string; identityId: string; recordId: string; occurredAt: string }> = [];
+  const tracker = {
+    async recordActivity(input: { tenantId: string; identityId: string; recordId: string; occurredAt: string }) {
+      events.push(input);
+    },
+  };
+  const service = new IdentityRecordService(
+    repository,
+    () => new Date("2026-12-13T00:00:00.000Z"),
+    () => "record_0002",
+    tracker,
+  );
+
+  await service.create(context, "identity_0001", {
+    recordType: "CONTACT_PROFILE", schemaVersion: 1, data: { displayName: "New" },
+  });
+  await service.get(context, "identity_0001", "record_0001");
+  await service.list(context, "identity_0001");
+  await service.update(context, "identity_0001", "record_0001", {
+    recordType: "CONTACT_PROFILE", schemaVersion: 1, data: { displayName: "Updated" },
+  }, 1);
+
+  assert.equal(events.length, 4);
+  assert.ok(events.every((event) => event.tenantId === tenantA));
+  assert.ok(events.every((event) => event.identityId === "identity_0001"));
+  assert.deepEqual(events.map((event) => event.recordId), [
+    "record_0002", "record_0001", "record_0001", "record_0001",
+  ]);
+});
