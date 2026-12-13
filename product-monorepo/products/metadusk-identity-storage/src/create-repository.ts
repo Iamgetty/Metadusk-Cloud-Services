@@ -1,20 +1,35 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbIdentityRecordRepository } from "./dynamodb-identity-record-repository.js";
+import { DynamoDbTenantMetadataRepository } from "./tenant-control-plane.js";
 
-/**
- * Creates the MIS persistence adapter using the AWS SDK default credential
- * provider chain (for example, an attached workload role). Never pass static
- * access keys through application configuration.
- */
-export function createIdentityRecordRepository() {
+function createDocumentClient(): DynamoDBDocumentClient {
+  const region = process.env.AWS_REGION ?? "eu-north-1";
+  return DynamoDBDocumentClient.from(new DynamoDBClient({ region }), {
+    marshallOptions: { removeUndefinedValues: true },
+  });
+}
+
+function requiredTableName(): string {
   const tableName = process.env.MIS_IDENTITY_RECORDS_TABLE;
   if (!tableName) {
     throw new Error("MIS_IDENTITY_RECORDS_TABLE is required; MIS will not use in-memory fallback storage.");
   }
-  const region = process.env.AWS_REGION ?? "eu-north-1";
-  const client = DynamoDBDocumentClient.from(new DynamoDBClient({ region }), {
-    marshallOptions: { removeUndefinedValues: true },
-  });
-  return new DynamoDbIdentityRecordRepository(client, tableName);
+  return tableName;
+}
+
+/**
+ * Creates the MIS record repository using the AWS SDK default credential
+ * provider chain (for example, an attached workload role).
+ */
+export function createIdentityRecordRepository() {
+  return new DynamoDbIdentityRecordRepository(createDocumentClient(), requiredTableName());
+}
+
+/**
+ * Creates the internal tenant metadata repository. This adapter is not wired
+ * to the public API; callers must first pass MCS internal authorization.
+ */
+export function createTenantMetadataRepository() {
+  return new DynamoDbTenantMetadataRepository(createDocumentClient(), requiredTableName());
 }
