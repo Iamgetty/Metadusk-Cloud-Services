@@ -20,7 +20,7 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
 }, async (t) => {
   const client = new DynamoDBClient({
     region: "us-east-1",
-    endpoint,
+    endpoint: endpoint!,
     credentials: { accessKeyId: "local", secretAccessKey: "local" },
   });
   const document = DynamoDBDocumentClient.from(client, {
