@@ -3,6 +3,7 @@
 - `types.ts` — domain and repository contracts.
 - `validation.ts` — opaque identifier and prohibited-secret validation.
 - `identity-record-service.ts` — tenant-scoped record use cases.
+- `distributed-rate-limit.ts` — DynamoDB-backed, tenant-wide fixed-window request limiter shared across API instances; reuses one tenant counter item and does not require TTL.
 - `auth.ts` — separate customer and MCS JWT/JWKS verification boundaries.
 - `internal-control-plane-server.ts` — separately constructed MCS-only tenant administration HTTP listener; never mount on the customer API listener.
 - `api-server.ts` — customer HTTPS API routes, request parsing, metering, audit events and error mapping.
