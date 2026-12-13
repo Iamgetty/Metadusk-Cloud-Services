@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import type { AuthenticatedTenantContext } from "./types.js";
-import type {
-  RestoreOperation,
-  RestoreStorageClass,
-  DynamoDbStorageRestoreLedger,
+import {
+  RestoreOperationConflictError,
+  type RestoreOperation,
+  type RestoreStorageClass,
+  type DynamoDbStorageRestoreLedger,
 } from "./storage-restore-ledger.js";
 import { assertOpaqueId } from "./validation.js";
 
@@ -88,7 +89,15 @@ export class StorageRestoreService {
       .digest("hex")
       .slice(0, 32);
     const existing = await this.ledger.get(tenantId, restoreId);
-    if (existing) return this.toView(existing);
+    if (existing) {
+      if (existing.identityId !== input.identityId ||
+          existing.recordId !== input.recordId ||
+          existing.requestId !== input.requestId ||
+          existing.restoreDays !== input.restoreDays) {
+        throw new RestoreOperationConflictError("Request ID was already used for a different restore operation.");
+      }
+      return this.toView(existing);
+    }
 
     const manifest = await this.manifests.get({
       tenantId,
