@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { MeteredOperation, UsageEvent } from "./usage-metering.js";
@@ -37,22 +38,29 @@ export class DynamoDbUsageOutboxRepository implements UsageOutboxRepository {
   async listPending(tenantId: string, limit: number): Promise<PendingUsageEvent[]> {
     assertTenantId(tenantId);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("limit must be between 1 and 100.");
-    const result = await this.client.send(new QueryCommand({
-      TableName: this.tableName,
-      KeyConditionExpression: "PK = :pk AND begins_with(SK, :eventPrefix)",
-      FilterExpression: "#deliveryStatus = :pending OR (#deliveryStatus = :processing AND leaseUntil <= :now)",
-      ExpressionAttributeNames: { "#deliveryStatus": "deliveryStatus" },
-      ExpressionAttributeValues: {
-        ":pk": `TENANT#${tenantId}`,
-        ":eventPrefix": "USAGE_EVENT#",
-        ":pending": "PENDING",
-        ":processing": "PROCESSING",
-        ":now": new Date().toISOString(),
-      },
-      Limit: limit,
-      ScanIndexForward: true,
-    }));
-    return (result.Items ?? []) as PendingUsageEvent[];
+    const events: PendingUsageEvent[] = [];
+    let exclusiveStartKey: Record<string, unknown> | undefined;
+    do {
+      const result = await this.client.send(new QueryCommand({
+        TableName: this.tableName,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :eventPrefix)",
+        FilterExpression: "#deliveryStatus = :pending OR (#deliveryStatus = :processing AND leaseUntil <= :now)",
+        ExpressionAttributeNames: { "#deliveryStatus": "deliveryStatus" },
+        ExpressionAttributeValues: {
+          ":pk": `TENANT#${tenantId}`,
+          ":eventPrefix": "USAGE_EVENT#",
+          ":pending": "PENDING",
+          ":processing": "PROCESSING",
+          ":now": new Date().toISOString(),
+        },
+        Limit: limit,
+        ScanIndexForward: true,
+        ...(exclusiveStartKey ? { ExclusiveStartKey: exclusiveStartKey } : {}),
+      }));
+      events.push(...((result.Items ?? []) as PendingUsageEvent[]));
+      exclusiveStartKey = result.LastEvaluatedKey as Record<string, unknown> | undefined;
+    } while (events.length < limit && exclusiveStartKey);
+    return events.slice(0, limit);
   }
 
   async claim(tenantId: string, eventId: string, leaseId: string, now: string, leaseUntil: string): Promise<PendingUsageEvent | null> {
@@ -152,7 +160,7 @@ export class UsageOutboxRunner {
     this.batchSize = options.batchSize ?? 25;
     this.leaseMilliseconds = options.leaseMilliseconds ?? 60_000;
     this.now = options.now ?? (() => new Date());
-    this.createLeaseId = options.createLeaseId ?? (() => crypto.randomUUID().replace(/-/g, ""));
+    this.createLeaseId = options.createLeaseId ?? (() => randomUUID().replace(/-/g, ""));
     if (!Number.isSafeInteger(this.batchSize) || this.batchSize < 1 || this.batchSize > 100) throw new Error("batchSize must be between 1 and 100.");
     if (!Number.isSafeInteger(this.leaseMilliseconds) || this.leaseMilliseconds < 1_000 || this.leaseMilliseconds > 15 * 60_000) throw new Error("leaseMilliseconds must be between 1 second and 15 minutes.");
   }
