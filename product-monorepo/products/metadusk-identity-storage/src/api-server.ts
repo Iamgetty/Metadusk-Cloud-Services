@@ -6,7 +6,9 @@ import { IdentityRecordService, RecordNotFoundError, VersionConflictError } from
 import { StorageQuotaExceededError } from "./dynamodb-identity-record-repository.js";
 import { InvalidRecordError } from "./validation.js";
 import type { CreateIdentityRecordInput } from "./types.js";
-import { createIdentityRecordRepository } from "./create-repository.js";
+import { createIdentityRecordRepository, createUsageRepository } from "./create-repository.js";
+import { DuplicateUsageEventError, UsageMeteringService, type MeteredOperation } from "./usage-metering.js";
+import type { AuthenticatedTenantContext } from "./types.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const WINDOW_MS = 60_000;
@@ -80,6 +82,7 @@ export function createMisApiServer(options: {
   service: IdentityRecordService;
   verifyToken: TokenVerifier;
   audit?: AuditWriter;
+  usage?: Pick<UsageMeteringService, "recordSuccessfulOperation">;
 }): Server {
   const windows = new Map<string, { start: number; count: number }>();
   const audit: AuditWriter = options.audit ?? (async (event) => {
@@ -87,6 +90,29 @@ export function createMisApiServer(options: {
     // Audit payloads intentionally contain identifiers and action metadata only.
     process.stdout.write(JSON.stringify({ level: "audit", ...event }) + "\n");
   });
+
+  const recordUsage = async (operation: MeteredOperation, context: AuthenticatedTenantContext, id: string) => {
+    if (!options.usage) return;
+    try {
+      await options.usage.recordSuccessfulOperation({
+        eventId: id,
+        tenantId: context.tenantId,
+        operation,
+        occurredAt: new Date().toISOString(),
+        storageDeltaBytes: 0,
+      });
+    } catch (error) {
+      if (error instanceof DuplicateUsageEventError) return;
+      // Metering is reporting-only. Never turn a completed mutation into an
+      // apparent API failure if the usage ledger is temporarily unavailable.
+      process.stderr.write(JSON.stringify({
+        level: "error",
+        component: "mis-usage-metering",
+        requestId: id,
+        error: error instanceof Error ? error.message : "unknown",
+      }) + "\n");
+    }
+  };
 
   return createServer(async (request, response) => {
     const id = requestId(request);
@@ -123,6 +149,7 @@ export function createMisApiServer(options: {
       if (request.method === "POST" && !recordId) {
         const input = await readJson(request) as CreateIdentityRecordInput;
         const record = await options.service.create(context, identityId, input);
+        await recordUsage("record.create", context, id);
         await audit({ event: "record.created", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId: record.recordId, requestId: id, timestamp: new Date().toISOString() });
         response.setHeader("location", `/v1/identities/${encodeURIComponent(identityId)}/records/${encodeURIComponent(record.recordId)}`);
         writeJson(response, 201, record);
@@ -133,11 +160,13 @@ export function createMisApiServer(options: {
         const limit = rawLimit === null ? 25 : Number(rawLimit);
         const cursor = parsedUrl.searchParams.get("cursor") ?? undefined;
         const page = await options.service.list(context, identityId, limit, cursor);
+        await recordUsage("record.list", context, id);
         writeJson(response, 200, page);
         return;
       }
       if (request.method === "GET" && recordId) {
         const record = await options.service.get(context, identityId, recordId);
+        await recordUsage("record.read", context, id);
         await audit({ event: "record.read", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId, requestId: id, timestamp: new Date().toISOString() });
         writeJson(response, 200, record);
         return;
@@ -145,6 +174,7 @@ export function createMisApiServer(options: {
       if (request.method === "PUT" && recordId) {
         const input = await readJson(request) as CreateIdentityRecordInput;
         const record = await options.service.update(context, identityId, recordId, input, expectedVersion(request));
+        await recordUsage("record.update", context, id);
         await audit({ event: "record.updated", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId, requestId: id, timestamp: new Date().toISOString() });
         response.setHeader("etag", `"${record.version}"`);
         writeJson(response, 200, record);
@@ -152,6 +182,7 @@ export function createMisApiServer(options: {
       }
       if (request.method === "DELETE" && recordId) {
         await options.service.delete(context, identityId, recordId, expectedVersion(request));
+        await recordUsage("record.delete", context, id);
         await audit({ event: "record.deleted", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId, requestId: id, timestamp: new Date().toISOString() });
         response.writeHead(204, { "cache-control": "no-store" });
         response.end();
@@ -177,7 +208,8 @@ export function createMisApiServer(options: {
 if (process.env.MIS_API_AUTOSTART === "true") {
   const port = Number(process.env.PORT ?? 8080);
   const service = new IdentityRecordService(createIdentityRecordRepository());
-  const server = createMisApiServer({ service, verifyToken: createJwtVerifier() });
+  const usage = new UsageMeteringService(createUsageRepository());
+  const server = createMisApiServer({ service, verifyToken: createJwtVerifier(), usage });
   server.listen(port, "0.0.0.0", () => {
     const address = server.address() as AddressInfo;
     process.stdout.write(`MIS API listening on ${address.address}:${address.port}\n`);
