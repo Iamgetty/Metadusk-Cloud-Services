@@ -213,7 +213,7 @@ export class OrganisationReviewService {
       decisionNote: decisionNote.trim(),
       decisionBy: context.actorId,
       decidedAt: timestamp,
-      ...(decision === "APPROVED" ? { approvedConfiguration: configuration } : {}),
+      ...(decision === "APPROVED" && configuration ? { approvedConfiguration: configuration } : {}),
     };
     await this.repository.decide(updated, expectedVersion);
     return updated;
