@@ -2,23 +2,44 @@ openapi: 3.1.0
 info:
   title: Metadusk Identity Storage API
   version: 0.1.0
-  description: Initial design contract; not a deployed API.
+  description: Initial client API contract; not a deployed API.
 servers:
   - url: https://mis.example.invalid
     description: Placeholder only; no production endpoint exists.
 security:
   - bearerAuth: []
 paths:
+  /v1/identities/{identityId}/records:
+    parameters:
+      - in: path
+        name: identityId
+        required: true
+        schema: { type: string, minLength: 8, maxLength: 128 }
+    post:
+      operationId: createIdentityRecord
+      description: Tenant is resolved from validated server-side authentication claims, never from request data.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IdentityRecordInput' }
+      responses:
+        '201': { description: Record created }
+        '400': { description: Invalid request or prohibited field }
+        '401': { description: Unauthenticated }
+        '403': { description: Not authorized }
+        '409': { description: Identifier conflict }
+        '429': { description: Rate limited }
   /v1/identities/{identityId}/records/{recordId}:
     parameters:
       - in: path
         name: identityId
         required: true
-        schema: { type: string, minLength: 1, maxLength: 128 }
+        schema: { type: string, minLength: 8, maxLength: 128 }
       - in: path
         name: recordId
         required: true
-        schema: { type: string, minLength: 1, maxLength: 128 }
+        schema: { type: string, minLength: 8, maxLength: 128 }
     get:
       operationId: getIdentityRecord
       responses:
@@ -27,11 +48,12 @@ paths:
         '403': { description: Not authorized }
         '404': { description: Not found }
     put:
-      operationId: putIdentityRecord
+      operationId: updateIdentityRecord
       parameters:
         - in: header
           name: If-Match
-          required: false
+          required: true
+          description: Expected record version for optimistic concurrency.
           schema: { type: string }
       requestBody:
         required: true
@@ -39,19 +61,27 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/IdentityRecordInput' }
       responses:
-        '200': { description: Stored }
+        '200': { description: Record updated }
         '400': { description: Invalid request }
         '401': { description: Unauthenticated }
         '403': { description: Not authorized }
+        '404': { description: Not found }
         '409': { description: Version conflict }
         '429': { description: Rate limited }
     delete:
       operationId: deleteIdentityRecord
+      parameters:
+        - in: header
+          name: If-Match
+          required: true
+          description: Expected record version for safe deletion.
+          schema: { type: string }
       responses:
-        '202': { description: Policy-controlled deletion accepted }
+        '204': { description: Record deleted according to the tenant retention policy }
         '401': { description: Unauthenticated }
         '403': { description: Not authorized }
         '404': { description: Not found }
+        '409': { description: Version conflict }
 components:
   securitySchemes:
     bearerAuth:
@@ -63,8 +93,8 @@ components:
       additionalProperties: false
       required: [recordType, schemaVersion, data]
       properties:
-        recordType: { type: string, minLength: 1, maxLength: 64 }
+        recordType: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,63}$' }
         schemaVersion: { type: integer, minimum: 1 }
         data:
           type: object
-          description: Approved metadata only; credential and secret fields prohibited.
+          description: Approved metadata only; authentication secrets and credential material are prohibited.
