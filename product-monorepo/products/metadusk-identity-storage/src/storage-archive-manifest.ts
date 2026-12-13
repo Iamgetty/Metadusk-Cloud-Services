@@ -8,6 +8,7 @@ interface StoredArchiveManifest {
   readonly recordId?: string;
   readonly recordVersion?: number;
   readonly archiveRef?: string;
+  readonly transitionId?: string;
   readonly storageClass?: string;
   readonly state?: string;
 }
@@ -41,8 +42,9 @@ export class DynamoDbArchiveManifestRepository implements ArchiveManifestReposit
         manifest.recordId !== input.recordId ||
         !Number.isSafeInteger(manifest.recordVersion) || (manifest.recordVersion ?? 0) < 1 ||
         typeof manifest.archiveRef !== "string" || !manifest.archiveRef.trim() ||
+        typeof manifest.transitionId !== "string" || !manifest.transitionId.trim() ||
         !["S3_GLACIER_INSTANT_RETRIEVAL", "S3_GLACIER_FLEXIBLE_RETRIEVAL", "S3_GLACIER_DEEP_ARCHIVE"].includes(String(manifest.storageClass)) ||
-        !["ARCHIVED", "RESTORING", "AVAILABLE"].includes(String(manifest.state))) {
+        !["ARCHIVE_PENDING_CLEANUP", "ARCHIVED", "RESTORING", "AVAILABLE"].includes(String(manifest.state))) {
       return null;
     }
     return {
@@ -51,6 +53,7 @@ export class DynamoDbArchiveManifestRepository implements ArchiveManifestReposit
       recordId: input.recordId,
       recordVersion: manifest.recordVersion as number,
       archiveRef: manifest.archiveRef,
+      transitionId: manifest.transitionId,
       storageClass: manifest.storageClass as ArchivedRecordManifest["storageClass"],
       state: manifest.state as ArchivedRecordManifest["state"],
     };
