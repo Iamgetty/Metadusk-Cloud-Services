@@ -193,7 +193,9 @@ export async function executeStorageTransition(
       return { status: "CONFLICT" };
     }
 
-    const digest = lifecycleRecordDigest(source.record);
+    const digest = source.state === "TRANSITIONED" && source.digest
+    ? source.digest
+    : lifecycleRecordDigest(source.record);
     let destinationRef: string;
 
     if (source.state === "TRANSITIONED") {
