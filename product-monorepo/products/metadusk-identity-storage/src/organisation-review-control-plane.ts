@@ -110,6 +110,7 @@ export interface OrganisationReviewRepository {
   create(review: OrganisationReviewCase): Promise<void>;
   get(reviewCaseId: string): Promise<OrganisationReviewCase | null>;
   decide(review: OrganisationReviewCase, expectedVersion: number): Promise<void>;
+  resubmit(review: OrganisationReviewCase, expectedVersion: number): Promise<void>;
 }
 
 export class OrganisationReviewService {
@@ -143,6 +144,38 @@ export class OrganisationReviewService {
     const review = await this.repository.get(reviewCaseId);
     if (!review) throw new OrganisationReviewNotFoundError();
     return review;
+  }
+
+  async resubmit(
+    context: McsControlPlaneContext,
+    reviewCaseId: string,
+    expectedVersion: number,
+    intake: OrganisationReviewIntake,
+  ): Promise<OrganisationReviewCase> {
+    requireScope(context, "mcs.mis.organisations.review");
+    if (!/^orgrev_[A-Za-z0-9_-]{32,64}$/.test(reviewCaseId)) throw new Error("reviewCaseId is invalid.");
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) throw new Error("A positive expectedVersion is required.");
+    validateIntake(intake);
+    const current = await this.repository.get(reviewCaseId);
+    if (!current) throw new OrganisationReviewNotFoundError();
+    if (current.version !== expectedVersion || current.status !== "NEEDS_INFORMATION") {
+      throw new OrganisationReviewConflictError();
+    }
+    const timestamp = this.now().toISOString();
+    const updated: OrganisationReviewCase = {
+      ...current,
+      status: "IN_REVIEW",
+      version: current.version + 1,
+      intake: structuredClone(intake),
+      updatedAt: timestamp,
+      updatedBy: context.actorId,
+      decisionNote: undefined,
+      decisionBy: undefined,
+      decidedAt: undefined,
+      approvedConfiguration: undefined,
+    };
+    await this.repository.resubmit(updated, expectedVersion);
+    return updated;
   }
 
   async decide(
@@ -218,6 +251,31 @@ export class DynamoDbOrganisationReviewRepository implements OrganisationReviewR
     if (!result.Item) return null;
     const { PK: _pk, SK: _sk, entityType: _entityType, ...review } = result.Item;
     return review as OrganisationReviewCase;
+  }
+
+  async resubmit(review: OrganisationReviewCase, expectedVersion: number): Promise<void> {
+    const pk = "ORG_REVIEW#" + review.reviewCaseId;
+    try {
+      await this.client.send(new TransactWriteCommand({ TransactItems: [
+        { Put: {
+          TableName: this.tableName,
+          Item: { PK: pk, SK: "CASE", entityType: "MIS_ORGANISATION_REVIEW", ...review },
+          ConditionExpression: "#version = :expected AND #status = :needsInformation",
+          ExpressionAttributeNames: { "#version": "version", "#status": "status" },
+          ExpressionAttributeValues: { ":expected": expectedVersion, ":needsInformation": "NEEDS_INFORMATION" },
+        } },
+        { Put: {
+          TableName: this.tableName,
+          Item: this.auditItem(review, "ORGANISATION_REVIEW_RESUBMITTED"),
+          ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+        } },
+      ] }));
+    } catch (error) {
+      if (error instanceof Error && ["ConditionalCheckFailedException", "TransactionCanceledException"].includes(error.name)) {
+        throw new OrganisationReviewConflictError();
+      }
+      throw error;
+    }
   }
 
   async decide(review: OrganisationReviewCase, expectedVersion: number): Promise<void> {
