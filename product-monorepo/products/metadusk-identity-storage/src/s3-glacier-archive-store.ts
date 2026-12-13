@@ -296,7 +296,16 @@ export class S3GlacierArchiveObjectStore implements Pick<StorageTransitionReposi
   }
 
   private validateArchiveRef(value: string): void {
-    if (!/^mis\\/v1\\/[a-f0-9]{32}\\/[a-f0-9]{32}\\/[a-f0-9]{32}\\/[a-f0-9]{32}\\.json$/.test(value)) {
+    const parts = value.split("/");
+    const hashPattern = /^[a-f0-9]{32}$/;
+    const fileHash = (parts[5] ?? "").endsWith(".json")
+      ? (parts[5] ?? "").slice(0, -5)
+      : "";
+    if (parts.length !== 6 || parts[0] !== "mis" || parts[1] !== "v1" ||
+        !hashPattern.test(parts[2] ?? "") ||
+        !hashPattern.test(parts[3] ?? "") ||
+        !hashPattern.test(parts[4] ?? "") ||
+        !hashPattern.test(fileHash)) {
       throw new Error("Archive reference is invalid.");
     }
   }
