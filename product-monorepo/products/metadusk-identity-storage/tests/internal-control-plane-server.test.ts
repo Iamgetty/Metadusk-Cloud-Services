@@ -17,6 +17,7 @@ class MemoryTenantRepository implements TenantMetadataRepository {
     this.values.set(value.tenantId, value);
   }
   async get(id: string) { return this.values.get(id) ?? null; }
+  async listAudit() { return []; }
   async update(value: TenantMetadata, expectedVersion: number) {
     if (this.values.get(value.tenantId)?.version !== expectedVersion) throw new TenantConflictError();
     this.values.set(value.tenantId, value);
