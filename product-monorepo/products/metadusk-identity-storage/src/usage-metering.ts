@@ -60,8 +60,10 @@ function validateEvent(event: UsageEvent): void {
 
 /**
  * Durable, idempotent usage ledger. A transaction writes the event and updates
- * both the monthly request counter and tenant-wide storage counter atomically.
- * Callers should emit events only for successfully completed API operations.
+ * the monthly successful-request counter atomically. Stored-byte accounting
+ * is maintained separately by the record repository in the same transaction
+ * as each record create, update, or delete. Callers emit events only after
+ * successfully completed API operations.
  */
 export class DynamoDbUsageRepository implements UsageRepository {
   constructor(private readonly client: DynamoDBDocumentClient, private readonly tableName: string) {
