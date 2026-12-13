@@ -107,6 +107,17 @@ test("cryptographically verifies RS256 JWT issuer, audience, expiry and JWKS key
 
   const claims = await verifier(await token(first, "key-one"));
   assert.equal(claims.sub, "client_app_01");
+  const noExpiryToken = await new SignJWT({
+    tenant_id: "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    scope: "mis.records.read",
+  })
+    .setProtectedHeader({ alg: "RS256", kid: "key-one" })
+    .setIssuer(issuer)
+    .setAudience(audience)
+    .setSubject("client_app_01")
+    .setIssuedAt()
+    .sign(first.privateKey);
+  await assert.rejects(verifier(noExpiryToken), /exp/);
   assert.equal(claims.tenant_id, "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
 
   keys = [firstJwk, secondJwk];
