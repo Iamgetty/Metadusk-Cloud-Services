@@ -145,3 +145,30 @@ test("runner dead-letters events after the configured maximum attempts", async (
   assert.equal(result.deadLettered, 1);
   assert.equal(repository.items.get(event().eventId)?.deliveryStatus, "DEAD_LETTER");
 });
+
+test("runner processes only a bounded, verified MCS tenant inventory", async () => {
+  const tenantB = `tnt_${"c".repeat(32)}`;
+  const seen: string[] = [];
+  const repository: UsageOutboxRepository = {
+    async listPending(tenantId) { seen.push(tenantId); return []; },
+    async claim() { return null; },
+    async markDelivered() { return false; },
+    async releaseForRetry() { return false; },
+  };
+  const runner = new UsageOutboxRunner(repository, { async deliver() {} });
+  const results = await runner.runVerifiedInventory({
+    verified: true,
+    tenantIds: [tenantId, tenantB],
+  });
+  assert.deepEqual(seen, [tenantId, tenantB]);
+  assert.equal(results.length, 2);
+  assert.equal(results[0]?.result.discovered, 0);
+  await assert.rejects(runner.runVerifiedInventory({
+    verified: true,
+    tenantIds: [tenantId, tenantId],
+  }), /verified, unique tenant inventory/);
+  await assert.rejects(runner.runVerifiedInventory({
+    verified: false as true,
+    tenantIds: [tenantId],
+  }), /verified, unique tenant inventory/);
+});
