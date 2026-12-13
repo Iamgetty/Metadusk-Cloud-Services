@@ -207,3 +207,17 @@ Safety rules: trusted last-access time and MCS archival approval are required; l
 4. Define separate Standard-IA table and S3 object layout/IaC for review; do not provision without approval.
 5. Implement asynchronous restore operations and then cross-tier export/deletion safeguards.
 6. Continue the previously listed request recovery/replay and usage-counter reconciliation work; these remain open.
+
+
+### Storage transition coordinator continuation (2026-12-13)
+
+Implemented on the MIS branch:
+- `src/storage-transition.ts` coordinates a lease-protected copy → verify → conditional source transition → source-payload cleanup workflow through a repository interface.
+- Computes SHA-256 over canonicalized tenant, identity, record ID, version, schema version and record data.
+- Refuses cleanup if destination verification fails, source version changed, or conditional transition commit conflicts.
+- Supports resuming a source already marked TRANSITIONED by verifying destination digest before retrying cleanup.
+- Added six protocol tests covering digest stability, operation ordering, busy lease, destination corruption, source/commit conflict and resumed cleanup.
+
+**Boundary:** this is a tested orchestration contract, not a concrete DynamoDB/S3 implementation. Durable lease storage, destination adapters, actual object references, transition audit events and scheduler remain outstanding. CI runs #82 and #83 passed for the source and validation fix. Run #84 is validating the new transition tests; final test verification is pending.
+
+Next: complete CI #84, then implement a durable lifecycle operation ledger and concrete repository adapters only after the Standard-IA table and S3 object layout are reviewed. No AWS resources have been created.
