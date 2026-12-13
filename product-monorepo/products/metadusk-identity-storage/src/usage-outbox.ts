@@ -30,7 +30,7 @@ function assertEventId(eventId: string): void {
 }
 
 /**
- * DynamoDB-backed at-least-once outbox. Consumers MUST be idempotent on eventId:
+ * DynamoDB-backed at-least-once outbox. Consumers MUST be idempotent on the composite tenantId + eventId:
  * a worker can crash after downstream acceptance but before marking DELIVERED.
  */
 export class DynamoDbUsageOutboxRepository implements UsageOutboxRepository {
