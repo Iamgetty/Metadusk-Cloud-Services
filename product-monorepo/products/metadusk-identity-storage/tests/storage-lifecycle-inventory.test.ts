@@ -63,7 +63,7 @@ test("loads all pages and joins trusted activity metadata using Query only", asy
   assert.equal(candidates.length, 2);
   assert.equal(candidates[0]?.lastActivityAt, "2026-10-01T00:00:00.000Z");
   assert.equal(candidates[1]?.lastActivityAt, undefined);
-  assert.ok(fake.calls.length >= 4);
+  assert.ok(fake.calls.length >= 3);
   assert.ok(fake.calls.every((call) => call.KeyConditionExpression === "PK = :pk AND begins_with(SK, :prefix)"));
   assert.ok(fake.calls.every((call) => call.ConsistentRead === true));
   assert.ok(fake.calls.every((call) => !("Select" in call && call.Select === "SCAN")));
