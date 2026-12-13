@@ -249,3 +249,6 @@ Required environment values are `MIS_ARCHIVE_BUCKET` and `MIS_ARCHIVE_KMS_KEY_ID
 **Integrity refinement:** the S3 adapter conforms to the lifecycle transition repository port, requires the expected record version during HeadObject verification, and checks restored object tenant/identity/record/version, SHA-256 body checksum, canonical payload digest and SSE-KMS key identity. Glacier Deep Archive explicitly rejects Expedited retrieval tier.
 
 **Verification:** CI run #202 passed on `19d4a67cce2d10ad1d2462a8da2d06699ac352d3` (type-check, production build and full test suite).
+
+
+Archive references are accepted only in the exact hashed `mis/v1/<tenant-hash>/<identity-hash>/<record-hash>/<transition-hash>.json` form. Deep Archive Expedited retrieval is rejected; Standard is the default restore tier. `MIS_ARCHIVE_KMS_KEY_ID` should be configured with the full KMS key ARN so HeadObject/GetObject encryption identity checks are deterministic.
