@@ -106,3 +106,23 @@ test("MCS audit projection maps monthly usage reconciliation records", () => {
   assert.equal(projected.actorId, "mcs_operator");
   assert.equal(projected.drift, -2);
 });
+
+test("MCS audit projection maps dead-letter replay actor and timestamp", () => {
+  const projected = projectMcsAuditRecord({
+    eventID: "stream-event-replay",
+    eventName: "INSERT",
+    dynamodb: { NewImage: {
+      PK: { S: "TENANT#tnt_1234567890123456" },
+      SK: { S: "USAGE_DEAD_LETTER_REPLAY#event-123#replay-123" },
+      entityType: { S: "MIS_USAGE_DEAD_LETTER_REPLAY" },
+      tenantId: { S: "tnt_1234567890123456" },
+      eventId: { S: "event-123" },
+      replayedBy: { S: "mcs_operator" },
+      replayedAt: { S: "2026-12-13T00:00:00.000Z" },
+    } },
+  });
+  assert.ok(projected);
+  assert.equal(projected.action, "USAGE_DEAD_LETTER_REPLAYED");
+  assert.equal(projected.actorId, "mcs_operator");
+  assert.equal(projected.occurredAt, "2026-12-13T00:00:00.000Z");
+});
