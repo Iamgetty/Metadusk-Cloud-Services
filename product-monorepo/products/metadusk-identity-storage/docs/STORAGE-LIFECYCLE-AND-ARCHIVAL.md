@@ -204,3 +204,13 @@ Implemented in `src/storage-restore-service.ts`:
 - Status lookup is tenant-scoped; a different tenant receives not-found behavior.
 
 **Not yet wired:** archive-manifest DynamoDB adapter, public POST/status API routes, S3 restore worker and cost disclosure. The domain service is implemented but cannot initiate restoration without those adapters.
+
+
+## Archive manifest repository adapter
+
+Implemented in `src/storage-archive-manifest.ts` and wired through `createStorageRestoreService()`:
+
+- Strongly consistent `Get` from the tenant partition using `LIFECYCLE_ARCHIVE#IDENTITY#<identity-id>#RECORD#<record-id>`.
+- Validates manifest entity type, tenant/identity/record ownership, positive record version, opaque archive reference, supported Glacier storage class and archive state.
+- Missing or malformed manifests return not-found behavior; cross-tenant records are not disclosed.
+- The adapter is read-only. The archive transition worker still needs to write the manifest atomically with the source transition.
