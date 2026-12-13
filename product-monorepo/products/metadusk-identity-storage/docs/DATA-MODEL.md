@@ -12,7 +12,7 @@
 ## Key convention
 - `PK = TENANT#<tenant-id>#IDENTITY#<identity-id>`
 - `SK = PROFILE#<profile-name>`
-- `SK = RECORD#<record-type>#<record-id>`
+- `SK = RECORD#<record-id>` for API-managed records; `recordType` is a regular item attribute so the API can query all records for one identity without a Scan.
 - `SK = VERSION#<record-type>#<record-id>#<version-id>`
 
 Use opaque generated identifiers only. Never place email, phone, government identifiers or other direct identifiers in keys.
