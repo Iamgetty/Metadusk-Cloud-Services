@@ -335,3 +335,15 @@ Implemented on the current PR #6 branch:
 - Added tests for idempotency, conflicting IDs, worker contention, lease recovery, availability/expiry, retry/failure, invalid class/duration and lease ownership.
 
 **Remaining:** S3 RestoreObject adapter, retrieval-tier/cost disclosure, scheduler, customer restore API/status endpoint, temporary copy cleanup and restored-object integrity verification. The ledger does not initiate retrieval or incur cost.
+
+
+### Tenant-authorized restore request domain service
+
+- Added `src/storage-restore-service.ts` to authorize restore requests using verified tenant context and `mis.records.read` scope.
+- Validates tenant-scoped archive manifest, record version, archived state and supported asynchronous Glacier class.
+- Derives deterministic restore IDs from tenant + request ID and checks existing operations before manifest state, preserving idempotency after the manifest changes to RESTORING.
+- Returns a customer-safe status view; opaque archive references and AWS details never leave the service boundary.
+- Glacier Instant Retrieval is kept out of the asynchronous restore path.
+- Added tests for tenant isolation, idempotent retries, direct retrieval behavior, invalid requests and status access control.
+
+**Remaining:** archive manifest adapter, public restore request/status routes, S3 RestoreObject worker, retrieval cost disclosure and integrity revalidation.
