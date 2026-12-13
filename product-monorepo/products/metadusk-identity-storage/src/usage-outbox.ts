@@ -1,0 +1,183 @@
+import { QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import type { MeteredOperation, UsageEvent } from "./usage-metering.js";
+
+export interface PendingUsageEvent extends UsageEvent {
+  readonly month: string;
+  readonly deliveryStatus: "PENDING" | "PROCESSING" | "DELIVERED";
+  readonly admittedAt: string;
+  readonly attempts?: number;
+  readonly leaseId?: string;
+  readonly leaseUntil?: string;
+}
+
+export interface UsageOutboxRepository {
+  listPending(tenantId: string, limit: number): Promise<PendingUsageEvent[]>;
+  claim(tenantId: string, eventId: string, leaseId: string, now: string, leaseUntil: string): Promise<PendingUsageEvent | null>;
+  markDelivered(tenantId: string, eventId: string, leaseId: string, deliveredAt: string): Promise<boolean>;
+  releaseForRetry(tenantId: string, eventId: string, leaseId: string, failedAt: string): Promise<boolean>;
+}
+
+function assertTenantId(tenantId: string): void {
+  if (!/^tnt_[A-Za-z0-9_-]{16,80}$/.test(tenantId)) throw new Error("tenantId is invalid.");
+}
+function assertEventId(eventId: string): void {
+  if (!/^[A-Za-z0-9_-]{12,128}$/.test(eventId)) throw new Error("eventId is invalid.");
+}
+
+/**
+ * DynamoDB-backed at-least-once outbox. Consumers MUST be idempotent on eventId:
+ * a worker can crash after downstream acceptance but before marking DELIVERED.
+ */
+export class DynamoDbUsageOutboxRepository implements UsageOutboxRepository {
+  constructor(private readonly client: DynamoDBDocumentClient, private readonly tableName: string) {
+    if (!tableName.trim()) throw new Error("MIS table name is required.");
+  }
+
+  async listPending(tenantId: string, limit: number): Promise<PendingUsageEvent[]> {
+    assertTenantId(tenantId);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("limit must be between 1 and 100.");
+    const result = await this.client.send(new QueryCommand({
+      TableName: this.tableName,
+      KeyConditionExpression: "PK = :pk AND begins_with(SK, :eventPrefix)",
+      FilterExpression: "#deliveryStatus = :pending OR (#deliveryStatus = :processing AND leaseUntil <= :now)",
+      ExpressionAttributeNames: { "#deliveryStatus": "deliveryStatus" },
+      ExpressionAttributeValues: {
+        ":pk": `TENANT#${tenantId}`,
+        ":eventPrefix": "USAGE_EVENT#",
+        ":pending": "PENDING",
+        ":processing": "PROCESSING",
+        ":now": new Date().toISOString(),
+      },
+      Limit: limit,
+      ScanIndexForward: true,
+    }));
+    return (result.Items ?? []) as PendingUsageEvent[];
+  }
+
+  async claim(tenantId: string, eventId: string, leaseId: string, now: string, leaseUntil: string): Promise<PendingUsageEvent | null> {
+    assertTenantId(tenantId);
+    assertEventId(eventId);
+    if (!/^[A-Za-z0-9_-]{12,128}$/.test(leaseId)) throw new Error("leaseId is invalid.");
+    if (!Number.isFinite(Date.parse(now)) || !Number.isFinite(Date.parse(leaseUntil)) || Date.parse(leaseUntil) <= Date.parse(now)) {
+      throw new Error("leaseUntil must be later than now.");
+    }
+    try {
+      const result = await this.client.send(new UpdateCommand({
+        TableName: this.tableName,
+        Key: { PK: `TENANT#${tenantId}`, SK: `USAGE_EVENT#${eventId}` },
+        UpdateExpression: "SET #deliveryStatus = :processing, leaseId = :leaseId, leaseUntil = :leaseUntil, updatedAt = :now ADD attempts :one",
+        ConditionExpression: "attribute_exists(PK) AND (#deliveryStatus = :pending OR (#deliveryStatus = :processing AND leaseUntil <= :now))",
+        ExpressionAttributeNames: { "#deliveryStatus": "deliveryStatus" },
+        ExpressionAttributeValues: {
+          ":processing": "PROCESSING", ":pending": "PENDING", ":leaseId": leaseId,
+          ":leaseUntil": leaseUntil, ":now": now, ":one": 1,
+        },
+        ReturnValues: "ALL_NEW",
+      }));
+      return result.Attributes as PendingUsageEvent;
+    } catch (error) {
+      if (error instanceof Error && error.name === "ConditionalCheckFailedException") return null;
+      throw error;
+    }
+  }
+
+  async markDelivered(tenantId: string, eventId: string, leaseId: string, deliveredAt: string): Promise<boolean> {
+    assertTenantId(tenantId); assertEventId(eventId);
+    try {
+      await this.client.send(new UpdateCommand({
+        TableName: this.tableName,
+        Key: { PK: `TENANT#${tenantId}`, SK: `USAGE_EVENT#${eventId}` },
+        UpdateExpression: "SET #deliveryStatus = :delivered, deliveredAt = :deliveredAt REMOVE leaseId, leaseUntil, lastError",
+        ConditionExpression: "#deliveryStatus = :processing AND leaseId = :leaseId",
+        ExpressionAttributeNames: { "#deliveryStatus": "deliveryStatus" },
+        ExpressionAttributeValues: { ":delivered": "DELIVERED", ":processing": "PROCESSING", ":leaseId": leaseId, ":deliveredAt": deliveredAt },
+      }));
+      return true;
+    } catch (error) {
+      if (error instanceof Error && error.name === "ConditionalCheckFailedException") return false;
+      throw error;
+    }
+  }
+
+  async releaseForRetry(tenantId: string, eventId: string, leaseId: string, failedAt: string): Promise<boolean> {
+    assertTenantId(tenantId); assertEventId(eventId);
+    try {
+      await this.client.send(new UpdateCommand({
+        TableName: this.tableName,
+        Key: { PK: `TENANT#${tenantId}`, SK: `USAGE_EVENT#${eventId}` },
+        UpdateExpression: "SET #deliveryStatus = :pending, lastFailedAt = :failedAt REMOVE leaseId, leaseUntil",
+        ConditionExpression: "#deliveryStatus = :processing AND leaseId = :leaseId",
+        ExpressionAttributeNames: { "#deliveryStatus": "deliveryStatus" },
+        ExpressionAttributeValues: { ":pending": "PENDING", ":processing": "PROCESSING", ":leaseId": leaseId, ":failedAt": failedAt },
+      }));
+      return true;
+    } catch (error) {
+      if (error instanceof Error && error.name === "ConditionalCheckFailedException") return false;
+      throw error;
+    }
+  }
+}
+
+export interface UsageEventSink {
+  /** Must be idempotent by event.eventId; delivery is at-least-once. */
+  deliver(event: PendingUsageEvent): Promise<void>;
+}
+export interface UsageOutboxRunResult {
+  readonly discovered: number;
+  readonly claimed: number;
+  readonly delivered: number;
+  readonly failed: number;
+  readonly leaseLost: number;
+}
+export interface UsageOutboxRunnerOptions {
+  readonly batchSize?: number;
+  readonly leaseMilliseconds?: number;
+  readonly now?: () => Date;
+  readonly createLeaseId?: () => string;
+}
+
+/** Processes one bounded page. A scheduler/operator invokes subsequent runs. */
+export class UsageOutboxRunner {
+  private readonly batchSize: number;
+  private readonly leaseMilliseconds: number;
+  private readonly now: () => Date;
+  private readonly createLeaseId: () => string;
+
+  constructor(
+    private readonly repository: UsageOutboxRepository,
+    private readonly sink: UsageEventSink,
+    options: UsageOutboxRunnerOptions = {},
+  ) {
+    this.batchSize = options.batchSize ?? 25;
+    this.leaseMilliseconds = options.leaseMilliseconds ?? 60_000;
+    this.now = options.now ?? (() => new Date());
+    this.createLeaseId = options.createLeaseId ?? (() => crypto.randomUUID().replace(/-/g, ""));
+    if (!Number.isSafeInteger(this.batchSize) || this.batchSize < 1 || this.batchSize > 100) throw new Error("batchSize must be between 1 and 100.");
+    if (!Number.isSafeInteger(this.leaseMilliseconds) || this.leaseMilliseconds < 1_000 || this.leaseMilliseconds > 15 * 60_000) throw new Error("leaseMilliseconds must be between 1 second and 15 minutes.");
+  }
+
+  async runTenant(tenantId: string): Promise<UsageOutboxRunResult> {
+    const pending = await this.repository.listPending(tenantId, this.batchSize);
+    let claimed = 0, delivered = 0, failed = 0, leaseLost = 0;
+    for (const candidate of pending) {
+      const started = this.now();
+      const leaseId = this.createLeaseId();
+      const leaseUntil = new Date(started.getTime() + this.leaseMilliseconds).toISOString();
+      const event = await this.repository.claim(tenantId, candidate.eventId, leaseId, started.toISOString(), leaseUntil);
+      if (!event) continue;
+      claimed += 1;
+      try {
+        await this.sink.deliver(event);
+        const marked = await this.repository.markDelivered(tenantId, event.eventId, leaseId, this.now().toISOString());
+        if (marked) delivered += 1;
+        else leaseLost += 1;
+      } catch {
+        const released = await this.repository.releaseForRetry(tenantId, event.eventId, leaseId, this.now().toISOString());
+        if (released) failed += 1;
+        else leaseLost += 1;
+      }
+    }
+    return { discovered: pending.length, claimed, delivered, failed, leaseLost };
+  }
+}
