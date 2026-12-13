@@ -6,7 +6,7 @@ import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbIdentityRecordRepository } from "./dynamodb-identity-record-repository.js";
 import { DynamoDbTenantMetadataRepository, TenantControlPlaneService } from "./tenant-control-plane.js";
 import { DynamoDbUsageRepository } from "./usage-metering.js";
-import { DynamoDbUsageOutboxRepository } from "./usage-outbox.js";
+import { DynamoDbUsageOutboxRepository, UsageOutboxRunner, type UsageEventSink } from "./usage-outbox.js";
 import { DynamoDbLifecycleOperationLedger } from "./lifecycle-operation-ledger.js";
 import { DynamoDbRecordActivityTracker } from "./record-activity.js";
 import { DynamoDbLifecyclePolicyMetadataResolver } from "./lifecycle-policy-resolver.js";
@@ -161,4 +161,10 @@ export function createInternalControlPlaneServer() {
     tenants: createTenantControlPlaneService(),
     verifyMcsToken: createMcsJwtVerifier(),
   });
+}
+
+
+/** Creates a one-batch usage outbox runner; MCS supplies an idempotent sink and verified tenant inventory. */
+export function createUsageOutboxRunner(sink: UsageEventSink) {
+  return new UsageOutboxRunner(createUsageOutboxRepository(), sink);
 }
