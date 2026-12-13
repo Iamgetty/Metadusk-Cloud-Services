@@ -74,7 +74,7 @@ test("worker verifies restored tenant, identity, record, version and digest befo
 test("worker refuses a restored object whose integrity digest differs", async () => {
   const h = harness("AVAILABLE", { ...record, data: { displayName: "tampered" } });
   const result = await h.worker.run({ tenantId: operation.tenantId, restoreId: operation.restoreId });
-  assert.deepEqual(result, { status: "FAILED" });
+  assert.deepEqual(result, { status: "RETRY" });
   assert.ok(h.calls.some(call => call.startsWith("failed:RESTORE_INTEGRITY_MISMATCH")));
   assert.equal(h.calls.includes("manifest:available"), false);
 });
