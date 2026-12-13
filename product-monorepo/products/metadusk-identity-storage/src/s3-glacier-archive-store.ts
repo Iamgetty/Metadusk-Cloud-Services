@@ -120,6 +120,7 @@ export class S3GlacierArchiveObjectStore implements Pick<StorageTransitionReposi
         tenantId: input.record.tenantId,
         identityId: input.record.identityId,
         recordId: input.record.recordId,
+        recordVersion: input.record.version,
         transitionId: input.transitionId,
         destination: input.destination,
       });
