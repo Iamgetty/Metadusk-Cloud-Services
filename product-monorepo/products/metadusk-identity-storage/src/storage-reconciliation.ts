@@ -92,7 +92,6 @@ export async function reconcileTenantStorageUsage(
       const page = await client.send(new QueryCommand({
         TableName: tableName,
         KeyConditionExpression: "#pk = :pk AND begins_with(#sk, :recordPrefix)",
-        ExpressionAttributeNames: { "#pk": "PK", "#sk": "SK" },
         ExpressionAttributeValues: { ":pk": partition, ":recordPrefix": "RECORD#" },
         ProjectionExpression: "#pk, #sk, tenantId, identityId, entityType, #data",
         ExpressionAttributeNames: {
