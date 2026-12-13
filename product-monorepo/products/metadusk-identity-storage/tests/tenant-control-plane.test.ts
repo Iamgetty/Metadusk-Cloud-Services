@@ -63,3 +63,15 @@ test("returns not found for unknown tenant metadata", async () => {
   const service = new TenantControlPlaneService(new MemoryTenantRepository());
   await assert.rejects(service.get(admin, "tnt_missing"), TenantNotFoundError);
 });
+
+
+test("validates explicitly configured storage quotas", async () => {
+  const service = new TenantControlPlaneService(new MemoryTenantRepository(), fixedDate, () => "c".repeat(32));
+  const tenant = await service.provision(admin, {
+    displayName: "Quota Organisation", region: "eu-north-1", retentionDays: 365, storageLimitBytes: 1024,
+  });
+  assert.equal(tenant.storageLimitBytes, 1024);
+  await assert.rejects(service.provision(admin, {
+    displayName: "Invalid Quota", region: "eu-north-1", retentionDays: 365, storageLimitBytes: 0,
+  }));
+});
