@@ -78,6 +78,8 @@ The internal server is created with `createInternalControlPlaneServer()` and is 
 - `GET /internal/v1/tenants/{tenantId}`
 - `PATCH /internal/v1/tenants/{tenantId}/status`
 - `GET /internal/v1/tenants/{tenantId}/audit?limit=25`
+- `POST /internal/v1/tenants/{tenantId}/usage/reconcile` — body `{ "month": "YYYY-MM", "apply": false }`; apply requires suspended tenant and `mcs.mis.usage.reconcile`.
+- `POST /internal/v1/tenants/{tenantId}/usage-events/{eventId}/replay` — requires `mcs.mis.usage.deadletter.replay`; returns 202 when replay is queued, 409 when event is not dead-lettered.
 - `POST /internal/v1/tenants/{tenantId}/identities/{identityId}/records/{recordId}/lifecycle-policy`
 - `POST /internal/v1/tenants/{tenantId}/identities/{identityId}/records/{recordId}/lifecycle-policy/approve`
 
