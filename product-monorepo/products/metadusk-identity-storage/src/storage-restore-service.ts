@@ -19,7 +19,8 @@ export interface ArchivedRecordManifest {
   readonly storageClass:
     | RestoreStorageClass
     | "S3_GLACIER_INSTANT_RETRIEVAL";
-  readonly state: "ARCHIVE_PENDING_CLEANUP" | "ARCHIVED" | "RESTORING" | "AVAILABLE";
+  readonly state: "ARCHIVE_PENDING_CLEANUP" | "ARCHIVED" | "RESTORING" | "AVAILABLE" | "REHYDRATED";
+  readonly restoreAvailableUntil?: number;
 }
 
 export interface ArchiveManifestRepository {
