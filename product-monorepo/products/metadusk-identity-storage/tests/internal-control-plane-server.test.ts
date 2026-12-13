@@ -42,7 +42,7 @@ test("private MCS control plane authenticates, provisions, reads and transitions
         sub: token === "mcs-approver" ? "mcs_reviewer_02" : "mcs_operator_01",
         scope: token === "mcs-approver"
           ? "mcs.mis.tenants.manage mcs.mis.tenants.approve"
-          : token === "mcs-valid" ? "mcs.mis.tenants.manage" : "mcs.mis.tenants.read",
+          : token === "mcs-valid" ? "mcs.mis.tenants.manage mcs.mis.tenants.provision.unreviewed" : "mcs.mis.tenants.read",
       };
     },
     audit: async (event) => { audit.push(event.action); },
