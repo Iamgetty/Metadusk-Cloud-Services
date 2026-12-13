@@ -128,12 +128,12 @@ test("OpenAPI YAML parses and every operation has structurally valid request and
     assert.ok(operation, `Missing parsed operation ${expected.method.toUpperCase()} ${expected.path}`);
     assert.equal(operation.operationId, expected.id);
 
-    const pathParameters = [
+    const pathParameters: OpenApiParameter[] = [
       ...(pathItem.parameters ?? []),
       ...(operation.parameters ?? []),
     ];
     for (const [, name] of expected.path.matchAll(/\{([^}]+)\}/g)) {
-      const parameter = pathParameters.find((candidate) => candidate.name === name && candidate.in === "path");
+      const parameter: OpenApiParameter | undefined = pathParameters.find((candidate: OpenApiParameter) => candidate.name === name && candidate.in === "path");
       assert.ok(parameter, `${expected.path} is missing path parameter ${name}`);
       assert.equal(parameter.required, true);
     }
