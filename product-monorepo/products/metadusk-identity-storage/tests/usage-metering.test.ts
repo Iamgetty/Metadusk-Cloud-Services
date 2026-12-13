@@ -135,3 +135,18 @@ test("rejects invalid quota configuration", async () => {
   const service = new UsageMeteringService(new MemoryUsageRepository());
   await assert.rejects(service.getSnapshot(tenantId, { monthlyRequests: 0, storageBytes: null }, "2026-12"), InvalidUsageEventError);
 });
+
+test("DynamoDB usage snapshot accepts valid UTC months and rejects malformed months", async () => {
+  const client = {
+    async send(command: unknown) {
+      if (!(command instanceof GetCommand)) throw new Error("Unexpected command");
+      return { Item: command.input.Key?.SK === "USAGE#2026-12"
+        ? { successfulRequests: 12 }
+        : { storageBytes: 4096 } };
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const repository = new DynamoDbUsageRepository(client, "mis-identity-records");
+  assert.deepEqual(await repository.get(tenantId, "2026-12"), { successfulRequests: 12, storageBytes: 4096 });
+  await assert.rejects(repository.get(tenantId, "2026-13"), InvalidUsageEventError);
+  await assert.rejects(repository.get(tenantId, "2026-1"), InvalidUsageEventError);
+});
