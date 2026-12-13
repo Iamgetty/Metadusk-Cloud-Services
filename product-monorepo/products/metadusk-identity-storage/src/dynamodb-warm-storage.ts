@@ -38,6 +38,103 @@ export class DynamoDbWarmStorageMover {
     }
   }
 
+  async rehydrateToHot(input: {
+    readonly tenantId: string;
+    readonly identityId: string;
+    readonly recordId: string;
+    readonly expectedVersion: number;
+    readonly transitionId: string;
+  }): Promise<"REHYDRATED" | "ALREADY_HOT" | "CONFLICT"> {
+    if (!/^tnt_[A-Za-z0-9_-]{16,80}$/.test(input.tenantId) ||
+        !/^[A-Za-z0-9_-]{8,128}$/.test(input.identityId) ||
+        !/^[A-Za-z0-9_-]{8,128}$/.test(input.recordId) ||
+        !/^[A-Za-z0-9_-]{12,128}$/.test(input.transitionId) ||
+        !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) {
+      throw new Error("Warm rehydration identity and expected version are invalid.");
+    }
+    const key = { PK: partitionKey(input.tenantId, input.identityId), SK: recordSort(input.recordId) };
+    const [hotResult, tenantResult] = await Promise.all([
+      this.client.send(new GetCommand({ TableName: this.hotTableName, Key: key, ConsistentRead: true })),
+      this.client.send(new GetCommand({
+        TableName: this.hotTableName,
+        Key: { PK: `TENANT#${input.tenantId}`, SK: "METADATA" },
+        ConsistentRead: true,
+      })),
+    ]);
+    const pointer = hotResult.Item;
+    if (!pointer || pointer.entityType !== "IDENTITY_RECORD" ||
+        pointer.tenantId !== input.tenantId || pointer.identityId !== input.identityId ||
+        pointer.recordId !== input.recordId || pointer.version !== input.expectedVersion) return "CONFLICT";
+    if (pointer.storageState !== "WARM") {
+      return pointer.storageState === undefined || pointer.storageState === "HOT" ? "ALREADY_HOT" : "CONFLICT";
+    }
+    if (pointer.warmTransitionId !== input.transitionId || typeof pointer.warmDigest !== "string" ||
+        !tenantResult.Item || tenantResult.Item.status !== "ACTIVE" ||
+        !Number.isSafeInteger(tenantResult.Item.version)) return "CONFLICT";
+
+    const warmResult = await this.client.send(new GetCommand({
+      TableName: this.warmTableName, Key: key, ConsistentRead: true,
+    }));
+    const warm = warmResult.Item;
+    if (!warm || warm.entityType !== "IDENTITY_RECORD" ||
+        warm.tenantId !== input.tenantId || warm.identityId !== input.identityId ||
+        warm.recordId !== input.recordId || warm.version !== input.expectedVersion ||
+        warm.storageState !== "WARM" || warm.warmTransitionId !== input.transitionId ||
+        warm.warmDigest !== pointer.warmDigest ||
+        lifecycleRecordDigest(warm as unknown as LifecycleRecord) !== pointer.warmDigest) return "CONFLICT";
+
+    try {
+      await this.client.send(new TransactWriteCommand({
+        TransactItems: [
+          {
+            Update: {
+              TableName: this.hotTableName,
+              Key: key,
+              UpdateExpression: "SET #data = :data, storageState = :hot, rehydratedFromWarmTransitionId = :transitionId, rehydratedAt = :rehydratedAt REMOVE warmTransitionId, warmDigest, warmMarkedAt",
+              ConditionExpression: "#version = :expectedVersion AND storageState = :warm AND warmTransitionId = :transitionId AND warmDigest = :digest",
+              ExpressionAttributeNames: { "#data": "data", "#version": "version" },
+              ExpressionAttributeValues: {
+                ":data": warm.data, ":hot": "HOT", ":warm": "WARM",
+                ":transitionId": input.transitionId, ":rehydratedAt": this.now().toISOString(),
+                ":expectedVersion": input.expectedVersion, ":digest": pointer.warmDigest,
+              },
+            },
+          },
+          {
+            Delete: {
+              TableName: this.warmTableName,
+              Key: key,
+              ConditionExpression: "#version = :expectedVersion AND storageState = :warm AND warmTransitionId = :transitionId AND warmDigest = :digest",
+              ExpressionAttributeNames: { "#version": "version" },
+              ExpressionAttributeValues: {
+                ":expectedVersion": input.expectedVersion, ":warm": "WARM",
+                ":transitionId": input.transitionId, ":digest": pointer.warmDigest,
+              },
+            },
+          },
+          {
+            ConditionCheck: {
+              TableName: this.hotTableName,
+              Key: { PK: `TENANT#${input.tenantId}`, SK: "METADATA" },
+              ConditionExpression: "#status = :active AND #version = :tenantVersion",
+              ExpressionAttributeNames: { "#status": "status", "#version": "version" },
+              ExpressionAttributeValues: { ":active": "ACTIVE", ":tenantVersion": tenantResult.Item.version },
+            },
+          },
+        ],
+      }));
+      return "REHYDRATED";
+    } catch (error) {
+      if (isConditionalFailure(error)) {
+        const latest = await this.client.send(new GetCommand({ TableName: this.hotTableName, Key: key, ConsistentRead: true }));
+        if (latest.Item?.version === input.expectedVersion &&
+            (latest.Item.storageState === undefined || latest.Item.storageState === "HOT")) return "ALREADY_HOT";
+        return "CONFLICT";
+      }
+      throw error;
+    }
+  }
+
   async moveToWarm(input: {
     readonly tenantId: string;
     readonly identityId: string;
