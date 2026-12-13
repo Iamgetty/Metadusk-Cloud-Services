@@ -14,7 +14,7 @@ const candidate: StorageLifecycleCandidate = {
   recordId: "record_0001",
   currentTier: "HOT",
   createdAt: "2025-01-01T00:00:00.000Z",
-  lastAccessedAt: "2025-01-01T00:00:00.000Z",
+  lastActivityAt: "2025-01-01T00:00:00.000Z",
   legalHold: false,
   retentionExpired: false,
   archivalApproved: true,
@@ -22,7 +22,7 @@ const candidate: StorageLifecycleCandidate = {
 };
 
 test("moves an inactive hot record to the warm DynamoDB class", () => {
-  const result = evaluateStorageLifecycle({ ...candidate, lastAccessedAt: "2026-08-01T00:00:00.000Z" }, policy, now);
+  const result = evaluateStorageLifecycle({ ...candidate, lastActivityAt: "2026-08-01T00:00:00.000Z" }, policy, now);
   assert.equal(result.action, "TRANSITION");
   if (result.action !== "TRANSITION") return;
   assert.equal(result.to, "WARM");
@@ -54,11 +54,11 @@ test("raw identity documents are excluded from the metadata archival path", () =
   assert.match(result.reason, /separately approved/);
 });
 
-test("missing trusted last-access timestamp fails closed", () => {
-  const { lastAccessedAt: _lastAccessedAt, ...withoutAccess } = candidate;
+test("missing trusted last-activity timestamp fails closed", () => {
+  const { lastActivityAt: _lastActivityAt, ...withoutAccess } = candidate;
   const result = evaluateStorageLifecycle(withoutAccess, policy, now);
   assert.equal(result.action, "NOOP");
-  assert.match(result.reason, /last-access timestamp/);
+  assert.match(result.reason, /last-activity timestamp/);
 });
 
 test("requires cold threshold not to precede warm threshold", () => {
@@ -66,11 +66,11 @@ test("requires cold threshold not to precede warm threshold", () => {
 });
 
 test("rejects invalid timestamp and invalid threshold values", () => {
-  assert.throws(() => evaluateStorageLifecycle({ ...candidate, lastAccessedAt: "not-a-date" }, policy, now), /valid timestamp/);
+  assert.throws(() => evaluateStorageLifecycle({ ...candidate, lastActivityAt: "not-a-date" }, policy, now), /valid timestamp/);
   assert.throws(() => evaluateStorageLifecycle(candidate, { ...policy, warmAfterDays: -1 }, now), /non-negative integer/);
 });
 
 test("does not downgrade an already warm record", () => {
-  const result = evaluateStorageLifecycle({ ...candidate, currentTier: "WARM", lastAccessedAt: "2026-08-01T00:00:00.000Z" }, policy, now);
+  const result = evaluateStorageLifecycle({ ...candidate, currentTier: "WARM", lastActivityAt: "2026-08-01T00:00:00.000Z" }, policy, now);
   assert.equal(result.action, "NOOP");
 });
