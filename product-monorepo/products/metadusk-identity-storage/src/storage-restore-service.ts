@@ -15,6 +15,7 @@ export interface ArchivedRecordManifest {
   readonly recordVersion: number;
   readonly archiveRef: string;
   readonly transitionId: string;
+  readonly digest: string;
   readonly storageClass:
     | RestoreStorageClass
     | "S3_GLACIER_INSTANT_RETRIEVAL";
@@ -125,6 +126,7 @@ export class StorageRestoreService {
       recordVersion: manifest.recordVersion,
       archiveRef: manifest.archiveRef,
       transitionId: manifest.transitionId,
+      digest: manifest.digest,
       storageClass: manifest.storageClass,
       requestedBy: context.subjectId,
       requestId: input.requestId,
