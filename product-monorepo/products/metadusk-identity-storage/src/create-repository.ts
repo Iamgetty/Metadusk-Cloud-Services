@@ -8,6 +8,7 @@ import { DynamoDbLifecycleOperationLedger } from "./lifecycle-operation-ledger.j
 import { DynamoDbRecordActivityTracker } from "./record-activity.js";
 import { DynamoDbLifecyclePolicyMetadataResolver } from "./lifecycle-policy-resolver.js";
 import { DynamoDbLifecyclePolicyControlPlane } from "./lifecycle-policy-control-plane.js";
+import { DynamoDbStorageRestoreLedger } from "./storage-restore-ledger.js";
 import { DynamoDbStorageLifecycleInventory, type LifecyclePolicyMetadataResolver } from "./storage-lifecycle-inventory.js";
 import { DynamoDbTenantLifecycleStatusReader, StorageActivityBackfillService } from "./storage-activity-backfill.js";
 
@@ -86,4 +87,9 @@ export function createLifecyclePolicyMetadataResolver() {
 /** Creates the internal MCS lifecycle policy authoring/approval control plane. */
 export function createLifecyclePolicyControlPlane() {
   return new DynamoDbLifecyclePolicyControlPlane(createDocumentClient(), requiredTableName());
+}
+
+/** Creates the durable asynchronous Glacier restore operation ledger. */
+export function createStorageRestoreLedger() {
+  return new DynamoDbStorageRestoreLedger(createDocumentClient(), requiredTableName());
 }
