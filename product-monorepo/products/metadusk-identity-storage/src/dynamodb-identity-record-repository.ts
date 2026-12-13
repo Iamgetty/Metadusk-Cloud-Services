@@ -9,6 +9,7 @@ import {
 import type { IdentityRecordRepository, PutRecordCommand, IdentityRecord, IdentityRecordPage } from "./types.js";
 import { lifecycleRecordDigest, type LifecycleRecord } from "./storage-transition.js";
 import { DynamoDbWarmStorageMover } from "./dynamodb-warm-storage.js";
+import type { DynamoDbArchivedRecordRepository } from "./dynamodb-archived-record.js";
 import { VersionConflictError } from "./identity-record-service.js";
 
 function partitionKey(tenantId: string, identityId: string): string {
@@ -39,7 +40,8 @@ function customerRecord(item: Record<string, unknown>): IdentityRecord {
   return {
     ...record,
     ...(storageState === "ARCHIVE_PENDING_CLEANUP" ? { storageStatus: "ARCHIVE_PENDING" as const } :
-      storageState === "WARM" ? { storageStatus: "WARM" as const } : { storageStatus: "HOT" as const }),
+      storageState === "WARM" ? { storageStatus: "WARM" as const } :
+      storageState === "ARCHIVED" ? { storageStatus: "ARCHIVED" as const } : { storageStatus: "HOT" as const }),
   } as IdentityRecord;
 }
 
@@ -78,6 +80,7 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
     private readonly client: DynamoDBDocumentClient,
     private readonly tableName: string,
     private readonly warmTableName?: string,
+    private readonly archivedRecords?: Pick<DynamoDbArchivedRecordRepository, "readRecord" | "rehydrate">,
   ) {
     if (!tableName.trim()) throw new Error("MIS table name is required.");
     if (warmTableName !== undefined && (!warmTableName.trim() || warmTableName === tableName)) {
@@ -89,14 +92,24 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
     input: { readonly tenantId: string; readonly identityId: string; readonly recordId: string },
     current: IdentityRecord,
   ): Promise<IdentityRecord> {
-    if (current.storageStatus !== "WARM") return current;
-    if (!this.warmTableName) throw new RecordTransitionInProgressError();
-    const mover = new DynamoDbWarmStorageMover(this.client, this.tableName, this.warmTableName);
-    const result = await mover.rehydrateToHot({
-      ...input,
-      expectedVersion: current.version,
-    });
-    if (result === "CONFLICT") throw new RecordTransitionInProgressError();
+    if (current.storageStatus === "ARCHIVED") {
+      if (!this.archivedRecords) throw new RecordTransitionInProgressError();
+      const pointer = await this.client.send(new GetCommand({
+        TableName: this.tableName,
+        Key: { PK: partitionKey(input.tenantId, input.identityId), SK: sortKey(input.recordId) },
+        ConsistentRead: true,
+      }));
+      if (!pointer.Item || await this.archivedRecords.rehydrate(pointer.Item) === "CONFLICT") {
+        throw new RecordTransitionInProgressError();
+      }
+    } else if (current.storageStatus === "WARM") {
+      if (!this.warmTableName) throw new RecordTransitionInProgressError();
+      const mover = new DynamoDbWarmStorageMover(this.client, this.tableName, this.warmTableName);
+      const result = await mover.rehydrateToHot({ ...input, expectedVersion: current.version });
+      if (result === "CONFLICT") throw new RecordTransitionInProgressError();
+    } else {
+      return current;
+    }
     const latest = await this.get(input);
     if (!latest || latest.version !== current.version || latest.storageStatus === "WARM") {
       throw new RecordTransitionInProgressError();
@@ -207,6 +220,11 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
   }
 
   private async toCustomerRecord(item: Record<string, unknown>): Promise<IdentityRecord> {
+    if (item.storageState === "ARCHIVED") {
+      if (!this.archivedRecords) throw new Error("Cold archive read configuration is unavailable.");
+      const record = await this.archivedRecords.readRecord(item);
+      return customerRecord({ ...record, storageState: "ARCHIVED" });
+    }
     if (item.storageState !== "WARM") return customerRecord(item);
     if (!this.warmTableName) throw new Error("Warm-tier record encountered but MIS_WARM_IDENTITY_RECORDS_TABLE is not configured.");
     const result = await this.client.send(new GetCommand({
