@@ -83,3 +83,16 @@ Updates and deletes require `If-Match` with the current integer record version. 
 - Audit events are structured JSON written to stdout; production log collection must forward and retain this stream with access controls and retention.
 - No client credential issuance, tenant provisioning, API gateway, billing or production deployment is created by this code.
 - Do not expose the API publicly until a production machine-identity issuer is configured, IAM is attached, distributed throttling and audit retention are enabled, and security tests are reviewed.
+
+
+## Usage outbox worker primitive
+
+The internal worker implementation is in `src/usage-outbox.ts`; `createUsageOutboxRepository()` constructs its DynamoDB repository using the same MIS table and AWS SDK workload credential chain. The runner is deliberately not started by the public API process.
+
+MCS must provide:
+- A complete, trusted tenant-ID inventory from the tenant control plane. The worker processes one tenant per bounded run and does not enumerate tenants or perform a table Scan.
+- An approved downstream sink. The sink must durably deduplicate by the usage event's `eventId`; delivery is at-least-once.
+- A scheduler/worker runtime with least-privilege `dynamodb:Query` and `dynamodb:UpdateItem` permissions on the exact MIS table ARN.
+- Monitoring and an operator workflow to inspect and safely replay `DEAD_LETTER` events.
+
+The runner uses conditional leases to prevent concurrent workers from owning the same event, reclaims expired leases, retries failures with exponential backoff and moves events to `DEAD_LETTER` after the configured maximum attempts (default 12). The current code supplies the worker primitive only: no scheduler, tenant inventory integration, sink, Lambda, queue or AWS resource is created.
