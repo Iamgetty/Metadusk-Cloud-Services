@@ -23,13 +23,6 @@ import type {
  * durable ARCHIVED pointer that the customer repository resolves through the
  * manifest and verified S3 archive reader.
  */
-export class ArchivePayloadCleanupBlockedError extends Error {
-  constructor() {
-    super("Archive payload cleanup is disabled until archive-aware record reads are enabled.");
-    this.name = "ArchivePayloadCleanupBlockedError";
-  }
-}
-
 function recordPartition(tenantId: string, identityId: string): string {
   return "TENANT#" + tenantId + "#IDENTITY#" + identityId;
 }
@@ -288,11 +281,6 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
       throw new Error("ARCHIVE_DESTINATION_VERIFICATION_FAILED");
     }
 
-    if (source.storageState === "ARCHIVED") return "DELETED";
-    if (source.storageState !== "ARCHIVE_PENDING_CLEANUP" || !source.data) {
-      throw new Error("TRANSITION_SOURCE_NOT_PENDING_CLEANUP");
-    }
-
     const manifestResult = await this.client.send(new GetCommand({
       TableName: this.tableName,
       Key: manifestKey(tenantId, identityId, recordId),
@@ -300,12 +288,20 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
     }));
     const manifest = manifestResult.Item;
     if (!manifest || manifest.entityType !== "MIS_ARCHIVE_MANIFEST" ||
-        manifest.state !== "ARCHIVE_PENDING_CLEANUP" ||
+        (manifest.state !== "ARCHIVE_PENDING_CLEANUP" && manifest.state !== "ARCHIVED") ||
         manifest.transitionId !== input.transitionId ||
         manifest.recordVersion !== input.expectedVersion ||
         manifest.digest !== source.archiveDigest ||
         manifest.archiveRef !== source.archiveRef) {
       throw new Error("ARCHIVE_MANIFEST_VERIFICATION_FAILED");
+    }
+    if (source.storageState === "ARCHIVED") {
+      if (manifest.state !== "ARCHIVED") throw new Error("ARCHIVE_MANIFEST_VERIFICATION_FAILED");
+      return "DELETED";
+    }
+    if (source.storageState !== "ARCHIVE_PENDING_CLEANUP" || !source.data ||
+        manifest.state !== "ARCHIVE_PENDING_CLEANUP") {
+      throw new Error("TRANSITION_SOURCE_NOT_PENDING_CLEANUP");
     }
 
     const now = this.now();
