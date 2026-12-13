@@ -39,7 +39,7 @@ function requestId(request: IncomingMessage): string {
 }
 
 async function readJson(request: IncomingMessage): Promise<unknown> {
-  const contentType = request.headers["content-type"]?.split(";")[0].trim().toLowerCase();
+  const contentType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
   if (contentType !== "application/json") throw new InvalidRecordError("Content-Type must be application/json.");
   const chunks: Buffer[] = [];
   let size = 0;
@@ -110,7 +110,7 @@ export function createMisApiServer(options: {
         writeJson(response, 404, { error: "not_found", requestId: id });
         return;
       }
-      const identityId = decodeURIComponent(match[1]);
+      const identityId = decodeURIComponent(match[1] ?? "");
       const recordId = match[2] ? decodeURIComponent(match[2]) : undefined;
 
       if (request.method === "POST" && !recordId) {
@@ -149,7 +149,7 @@ export function createMisApiServer(options: {
         process.stderr.write(JSON.stringify({ level: "error", requestId: id, error: error instanceof Error ? error.message : "unknown" }) + "\n");
       }
       if (status === 401 || status === 403) {
-        await audit({ event: "request.denied", tenantId: context?.tenantId, subjectId: context?.subjectId, requestId: id, timestamp: new Date().toISOString() }).catch(() => undefined);
+        await audit({ event: "request.denied", ...(context ? { tenantId: context.tenantId, subjectId: context.subjectId } : {}), requestId: id, timestamp: new Date().toISOString() }).catch(() => undefined);
       }
       writeJson(response, status, {
         error: status === 500 ? "internal_error" : status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status === 409 ? "version_conflict" : status === 413 ? "payload_too_large" : status === 429 ? "rate_limited" : status === 428 ? "precondition_required" : "invalid_request",
