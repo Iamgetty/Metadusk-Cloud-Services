@@ -34,6 +34,7 @@ export class HttpUsageEventSink implements UsageEventSink {
       signal: AbortSignal.timeout(this.timeoutMs),
       redirect: "error",
     });
+    await response.body?.cancel().catch(() => undefined);
     if (!response.ok) {
       // Do not include response bodies, tokens or customer data in thrown errors/logs.
       throw new Error(`MCS_USAGE_SINK_HTTP_${response.status}`);
