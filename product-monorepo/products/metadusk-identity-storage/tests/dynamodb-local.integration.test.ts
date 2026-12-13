@@ -46,7 +46,7 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
         { AttributeName: "SK", KeyType: "RANGE" },
       ],
     }));
-    await waitUntilTableExists({ client, maxWaitTime: 20 }, { TableName });
+    await waitUntilTableExists({ client, maxWaitTime: 30, minDelay: 1, maxDelay: 2 }, { TableName });
   }
   await createTable(hotTable);
   await createTable(warmTable);
