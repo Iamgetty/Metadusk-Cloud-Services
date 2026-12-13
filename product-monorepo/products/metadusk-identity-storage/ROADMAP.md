@@ -347,3 +347,12 @@ Implemented on the current PR #6 branch:
 - Added tests for tenant isolation, idempotent retries, direct retrieval behavior, invalid requests and status access control.
 
 **Remaining:** archive manifest adapter, public restore request/status routes, S3 RestoreObject worker, retrieval cost disclosure and integrity revalidation.
+
+
+### Archive manifest adapter and restore service factory
+
+- Added `src/storage-archive-manifest.ts` with strongly consistent, tenant-scoped archive manifest reads and strict ownership/version/storage-class/state validation.
+- Added `createStorageRestoreService()` to compose the archive manifest adapter and durable restore ledger using the existing MIS table.
+- Added tests for valid manifests, tenant mismatch, missing/malformed metadata and supported archive states.
+
+**Remaining:** manifest writes must be committed atomically with archive source transition; S3 RestoreObject adapter, public routes and cost disclosure remain outstanding.
