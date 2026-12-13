@@ -214,3 +214,15 @@ Implemented in `src/storage-archive-manifest.ts` and wired through `createStorag
 - Validates manifest entity type, tenant/identity/record ownership, positive record version, opaque archive reference, supported Glacier storage class and archive state.
 - Missing or malformed manifests return not-found behavior; cross-tenant records are not disclosed.
 - The adapter is read-only. The archive transition worker still needs to write the manifest atomically with the source transition.
+
+
+## Restore API contract and integration
+
+The MIS API now includes:
+- `POST /v1/identities/{identityId}/records/{recordId}/restore` with `restoreDays` and stable `X-Request-ID`; returns HTTP 202 with a customer-safe restore operation view.
+- `GET /v1/restores/{restoreId}`; returns tenant-scoped status without archive references.
+- Both operations require `mis.records.read` and are included in monthly request metering.
+- Audit events are emitted for restore requests and status reads.
+- OpenAPI documents the request, response and state enums.
+
+The autostart API composes the restore service from the existing MIS table. Until the archive transition worker writes verified archive manifests, restore requests for records without a manifest return not-found. The API does not initiate S3 retrieval; the S3 RestoreObject worker and retrieval-cost disclosure remain future work.
