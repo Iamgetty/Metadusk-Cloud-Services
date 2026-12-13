@@ -7,6 +7,7 @@ import {
   TransactWriteCommand,
 } from "@aws-sdk/lib-dynamodb";
 import type { IdentityRecordRepository, PutRecordCommand, IdentityRecord, IdentityRecordPage } from "./types.js";
+import { lifecycleRecordDigest, type LifecycleRecord } from "./storage-transition.js";
 import { VersionConflictError } from "./identity-record-service.js";
 
 function partitionKey(tenantId: string, identityId: string): string {
@@ -30,12 +31,14 @@ function customerRecord(item: Record<string, unknown>): IdentityRecord {
     PK: _pk, SK: _sk, entityType: _entityType,
     storageState, archiveRef: _archiveRef, archiveDigest: _archiveDigest,
     archiveTransitionId: _archiveTransitionId, archiveStorageClass: _archiveStorageClass,
-    archiveMarkedAt: _archiveMarkedAt,
+    archiveMarkedAt: _archiveMarkedAt, warmTransitionId: _warmTransitionId,
+    warmDigest: _warmDigest, warmMarkedAt: _warmMarkedAt,
     ...record
   } = item;
   return {
     ...record,
-    ...(storageState === "ARCHIVE_PENDING_CLEANUP" ? { storageStatus: "ARCHIVE_PENDING" as const } : { storageStatus: "HOT" as const }),
+    ...(storageState === "ARCHIVE_PENDING_CLEANUP" ? { storageStatus: "ARCHIVE_PENDING" as const } :
+      storageState === "WARM" ? { storageStatus: "WARM" as const } : { storageStatus: "HOT" as const }),
   } as IdentityRecord;
 }
 
@@ -73,8 +76,12 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
   constructor(
     private readonly client: DynamoDBDocumentClient,
     private readonly tableName: string,
+    private readonly warmTableName?: string,
   ) {
     if (!tableName.trim()) throw new Error("MIS table name is required.");
+    if (warmTableName !== undefined && (!warmTableName.trim() || warmTableName === tableName)) {
+      throw new Error("Warm storage must use a distinct DynamoDB table.");
+    }
   }
 
   async put(command: PutRecordCommand): Promise<void> {
@@ -175,6 +182,27 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
     }
   }
 
+  private async toCustomerRecord(item: Record<string, unknown>): Promise<IdentityRecord> {
+    if (item.storageState !== "WARM") return customerRecord(item);
+    if (!this.warmTableName) throw new Error("Warm-tier record encountered but MIS_WARM_IDENTITY_RECORDS_TABLE is not configured.");
+    const result = await this.client.send(new GetCommand({
+      TableName: this.warmTableName,
+      Key: { PK: item.PK, SK: item.SK },
+      ConsistentRead: true,
+    }));
+    const warm = result.Item;
+    if (!warm || warm.entityType !== "IDENTITY_RECORD" ||
+        warm.tenantId !== item.tenantId || warm.identityId !== item.identityId ||
+        warm.recordId !== item.recordId || warm.version !== item.version ||
+        warm.storageState !== "WARM" ||
+        warm.warmTransitionId !== item.warmTransitionId ||
+        warm.warmDigest !== item.warmDigest ||
+        lifecycleRecordDigest(warm as unknown as LifecycleRecord) !== item.warmDigest) {
+      throw new Error("Warm-tier record failed pointer, version or digest verification.");
+    }
+    return customerRecord(warm);
+  }
+
   async get(input: {
     tenantId: string;
     identityId: string;
@@ -189,7 +217,7 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
       ConsistentRead: true,
     }));
     if (!result.Item) return null;
-    return customerRecord(result.Item);
+    return this.toCustomerRecord(result.Item);
   }
 
   async list(input: {
@@ -216,7 +244,7 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
         },
       }),
     }));
-    const items = (result.Items ?? []).map(customerRecord);
+    const items = await Promise.all((result.Items ?? []).map((item) => this.toCustomerRecord(item)));
     const lastSortKey = result.LastEvaluatedKey?.SK;
     return {
       items,
