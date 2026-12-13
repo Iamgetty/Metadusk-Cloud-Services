@@ -82,6 +82,7 @@ function fakeRepository(options: {
     async deleteSourcePayload() {
       calls.push("delete-source");
       deleted = true;
+      return "DELETED" as const;
     },
     async releaseLease() {
       calls.push("release-lease");
@@ -249,4 +250,23 @@ test("durable worker does not run when another worker owns the ledger lease", as
   assert.deepEqual(result, { status: "BUSY" });
   assert.deepEqual(repository.calls, []);
   assert.equal(repository.wasDeleted(), false);
+});
+
+test("reports retained source payload as a safe completed archive copy", async () => {
+  const fake = fakeRepository();
+  const retained: StorageTransitionRepository = {
+    ...fake.repository,
+    async deleteSourcePayload() {
+      fake.calls.push("retain-source");
+      return "RETAINED";
+    },
+  };
+  const result = await executeStorageTransition(retained, input);
+  assert.deepEqual(result, {
+    status: "COMPLETED",
+    digest: lifecycleRecordDigest(record),
+    destinationRef: input.destination + "/" + input.transitionId,
+    sourcePayloadRetained: true,
+  });
+  assert.equal(fake.wasDeleted(), false);
 });
