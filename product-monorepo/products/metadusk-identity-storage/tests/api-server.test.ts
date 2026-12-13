@@ -550,3 +550,47 @@ test("HTTP API recovers an admitted write after interruption before the record t
   assert.equal(repository.attempts, 2);
   assert.equal(admissions, 3);
 });
+
+test("HTTP API rejects malformed request IDs and requires one for restore requests", async (t) => {
+  let restoreCalls = 0;
+  const server = createMisApiServer({
+    service: new IdentityRecordService(new TestRepository()),
+    verifyToken: async () => ({
+      sub: "client_app_01",
+      tenant_id: "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      scope: "mis.records.read mis.records.write",
+    }),
+    restoreService: {
+      async requestRestore() {
+        restoreCalls += 1;
+        throw new Error("must not be called");
+      },
+      async getRestoreStatus() {
+        throw new Error("must not be called");
+      },
+    },
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address() as AddressInfo;
+  const base = `http://127.0.0.1:${address.port}`;
+  const authorization = { authorization: "Bearer valid", "content-type": "application/json" };
+
+  const malformed = await fetch(`${base}/v1/identities/identity_0001/records`, {
+    method: "POST",
+    headers: { ...authorization, "x-request-id": "short" },
+    body: JSON.stringify({ recordType: "CONTACT_PROFILE", schemaVersion: 1, data: {} }),
+  });
+  assert.equal(malformed.status, 400);
+  assert.equal((await malformed.json() as { error: string }).error, "invalid_request");
+
+  const missingRestoreId = await fetch(`${base}/v1/identities/identity_0001/records/record_0001/restore`, {
+    method: "POST",
+    headers: authorization,
+    body: JSON.stringify({ restoreDays: 3 }),
+  });
+  assert.equal(missingRestoreId.status, 400);
+  assert.equal((await missingRestoreId.json() as { error: string }).error, "invalid_request");
+  assert.equal(restoreCalls, 0);
+});
