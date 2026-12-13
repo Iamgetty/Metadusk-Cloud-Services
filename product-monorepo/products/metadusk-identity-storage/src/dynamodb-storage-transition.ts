@@ -7,6 +7,7 @@ import {
   type DynamoDBDocumentClient,
 } from "@aws-sdk/lib-dynamodb";
 import type { S3GlacierArchiveObjectStore } from "./s3-glacier-archive-store.js";
+import type { DynamoDbArchivedRecordRepository } from "./dynamodb-archived-record.js";
 import type {
   LifecycleRecord,
   LifecycleSourceSnapshot,
@@ -56,6 +57,7 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
     private readonly tableName: string,
     private readonly archive: Pick<S3GlacierArchiveObjectStore, "writeDestination" | "readDestination">,
     private readonly now: () => Date = () => new Date(),
+    private readonly archiveReads?: Pick<DynamoDbArchivedRecordRepository, "readRecord" | "rehydrate">,
   ) {
     if (!tableName.trim()) throw new Error("MIS table name is required.");
   }
@@ -247,6 +249,7 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
     readonly leaseId: string;
     readonly expectedVersion: number;
   }): Promise<"DELETED" | "RETAINED"> {
+    if (!this.archiveReads) return "RETAINED";
     const lease = await this.findLease(input.leaseId);
     if (!lease || lease.transitionId !== input.transitionId ||
         lease.expectedVersion !== input.expectedVersion) {
