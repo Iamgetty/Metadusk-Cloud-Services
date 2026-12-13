@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 
 export type TenantStatus = "PROVISIONING" | "ACTIVE" | "SUSPENDED" | "DELETION_PENDING" | "DELETED";
@@ -37,10 +37,24 @@ export interface TenantMetadata {
   readonly approvedAt?: string;
 }
 
+export interface TenantAuditEvent {
+  readonly tenantId: string;
+  readonly version: number;
+  readonly action: string;
+  readonly actorId: string;
+  readonly occurredAt: string;
+  readonly status: TenantStatus;
+  readonly region: string;
+  readonly retentionDays: number;
+  readonly storageLimitBytes: number | null;
+  readonly monthlyRequestLimit: number | null;
+}
+
 export interface TenantMetadataRepository {
   create(tenant: TenantMetadata): Promise<void>;
   get(tenantId: string): Promise<TenantMetadata | null>;
   update(tenant: TenantMetadata, expectedVersion: number): Promise<void>;
+  listAudit(tenantId: string, limit: number): Promise<readonly TenantAuditEvent[]>;
 }
 
 export class TenantNotFoundError extends Error {
@@ -114,6 +128,13 @@ export class TenantControlPlaneService {
     return tenant;
   }
 
+  async listAudit(context: McsControlPlaneContext, tenantId: string, limit = 25): Promise<readonly TenantAuditEvent[]> {
+    authorize(context);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("limit must be between 1 and 100.");
+    if (!await this.repository.get(tenantId)) throw new TenantNotFoundError();
+    return this.repository.listAudit(tenantId, limit);
+  }
+
   async transition(
     context: McsControlPlaneContext,
     tenantId: string,
@@ -161,14 +182,28 @@ export class DynamoDbTenantMetadataRepository implements TenantMetadataRepositor
   }
 
   async create(tenant: TenantMetadata): Promise<void> {
+    const pk = `TENANT#${tenant.tenantId}`;
     try {
-      await this.client.send(new PutCommand({
-        TableName: this.tableName,
-        Item: { PK: `TENANT#${tenant.tenantId}`, SK: "METADATA", entityType: "MIS_TENANT", ...tenant },
-        ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+      await this.client.send(new TransactWriteCommand({
+        TransactItems: [
+          {
+            Put: {
+              TableName: this.tableName,
+              Item: { PK: pk, SK: "METADATA", entityType: "MIS_TENANT", ...tenant },
+              ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+            },
+          },
+          {
+            Put: {
+              TableName: this.tableName,
+              Item: this.auditItem(tenant, "TENANT_PROVISIONED"),
+              ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+            },
+          },
+        ],
       }));
     } catch (error) {
-      if (error instanceof Error && error.name === "ConditionalCheckFailedException") throw new TenantConflictError();
+      if (error instanceof Error && (error.name === "ConditionalCheckFailedException" || error.name === "TransactionCanceledException")) throw new TenantConflictError();
       throw error;
     }
   }
@@ -185,17 +220,69 @@ export class DynamoDbTenantMetadataRepository implements TenantMetadataRepositor
   }
 
   async update(tenant: TenantMetadata, expectedVersion: number): Promise<void> {
+    const pk = `TENANT#${tenant.tenantId}`;
+    const action = tenant.status === "ACTIVE"
+      ? tenant.version === 2 ? "TENANT_ACTIVATED" : "TENANT_REACTIVATED"
+      : tenant.status === "SUSPENDED" ? "TENANT_SUSPENDED"
+      : tenant.status === "DELETION_PENDING" ? "TENANT_DELETION_REQUESTED"
+      : tenant.status === "DELETED" ? "TENANT_DELETED" : "TENANT_STATUS_CHANGED";
     try {
-      await this.client.send(new PutCommand({
-        TableName: this.tableName,
-        Item: { PK: `TENANT#${tenant.tenantId}`, SK: "METADATA", entityType: "MIS_TENANT", ...tenant },
-        ConditionExpression: "#version = :expectedVersion",
-        ExpressionAttributeNames: { "#version": "version" },
-        ExpressionAttributeValues: { ":expectedVersion": expectedVersion },
+      await this.client.send(new TransactWriteCommand({
+        TransactItems: [
+          {
+            Put: {
+              TableName: this.tableName,
+              Item: { PK: pk, SK: "METADATA", entityType: "MIS_TENANT", ...tenant },
+              ConditionExpression: "#version = :expectedVersion",
+              ExpressionAttributeNames: { "#version": "version" },
+              ExpressionAttributeValues: { ":expectedVersion": expectedVersion },
+            },
+          },
+          {
+            Put: {
+              TableName: this.tableName,
+              Item: this.auditItem(tenant, action),
+              ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+            },
+          },
+        ],
       }));
     } catch (error) {
-      if (error instanceof Error && error.name === "ConditionalCheckFailedException") throw new TenantConflictError();
+      if (error instanceof Error && (error.name === "ConditionalCheckFailedException" || error.name === "TransactionCanceledException")) throw new TenantConflictError();
       throw error;
     }
+  }
+
+  async listAudit(tenantId: string, limit: number): Promise<readonly TenantAuditEvent[]> {
+    const result = await this.client.send(new QueryCommand({
+      TableName: this.tableName,
+      KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+      ExpressionAttributeValues: { ":pk": `TENANT#${tenantId}`, ":prefix": "AUDIT#" },
+      Limit: limit,
+      ScanIndexForward: false,
+      ConsistentRead: true,
+    }));
+    return (result.Items ?? []).map((item) => {
+      const { PK: _pk, SK: _sk, entityType: _entityType, ...event } = item;
+      return event as TenantAuditEvent;
+    });
+  }
+
+  private auditItem(tenant: TenantMetadata, action: string) {
+    return {
+      PK: `TENANT#${tenant.tenantId}`,
+      SK: `AUDIT#${String(tenant.version).padStart(10, "0")}`,
+      entityType: "MIS_TENANT_AUDIT",
+      tenantId: tenant.tenantId,
+      version: tenant.version,
+      action,
+      actorId: tenant.updatedBy,
+      occurredAt: tenant.updatedAt,
+      status: tenant.status,
+      region: tenant.region,
+      retentionDays: tenant.retentionDays,
+      storageLimitBytes: tenant.storageLimitBytes,
+      monthlyRequestLimit: tenant.monthlyRequestLimit,
+    };
   }
 }
