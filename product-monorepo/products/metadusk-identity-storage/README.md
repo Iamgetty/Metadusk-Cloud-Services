@@ -18,7 +18,7 @@ MIS is a managed, multi-tenant storage product for approved identity-related rec
 
 ## Client delivery
 
-See [Client Integration Guide](docs/CLIENT-INTEGRATION-GUIDE.md). The intended customer journey is organisation onboarding, tenant provisioning, server-side application registration, machine-to-machine authentication, API-based record operations, and usage/support management.
+See [the MIS Product Roadmap](ROADMAP.md) for the phased delivery plan and implementation status. See [Client Integration Guide](docs/CLIENT-INTEGRATION-GUIDE.md) for integration. The intended customer journey is organisation onboarding, tenant provisioning, server-side application registration, machine-to-machine authentication, API-based record operations, and usage/support management.
 
 Tenant identity must be derived from validated server-side authentication context. A client-supplied tenant ID is never authoritative. Clients cannot access the underlying table directly.
 
@@ -53,4 +53,4 @@ Implement and verify authentication issuance/rotation, tenant provisioning, API 
 
 
 ## Usage metering
-Durable usage event and aggregate primitives are implemented in `src/usage-metering.ts`. See `docs/USAGE-METERING-AND-QUOTAS.md` for the event model, quota visibility and the remaining hard-enforcement boundary. This module is not yet wired into public API mutations.
+Usage event and aggregate primitives are implemented in `src/usage-metering.ts`; successful public API operations emit best-effort usage events. Storage-byte quotas are enforced atomically with record mutations. Monthly request quotas remain reporting-only until durable event delivery and atomic request admission are implemented. See `docs/USAGE-METERING-AND-QUOTAS.md` and `ROADMAP.md`.
