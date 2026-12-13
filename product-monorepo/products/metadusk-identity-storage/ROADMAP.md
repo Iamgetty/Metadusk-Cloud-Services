@@ -356,3 +356,14 @@ Implemented on the current PR #6 branch:
 - Added tests for valid manifests, tenant mismatch, missing/malformed metadata and supported archive states.
 
 **Remaining:** manifest writes must be committed atomically with archive source transition; S3 RestoreObject adapter, public routes and cost disclosure remain outstanding.
+
+
+### Restore API and OpenAPI integration
+
+- Added `POST /v1/identities/{identityId}/records/{recordId}/restore` (202) and `GET /v1/restores/{restoreId}` (200).
+- Restore request uses stable `X-Request-ID` as the idempotency key and validates restore duration.
+- Both routes require `mis.records.read`, are monthly-metered and emit audit events.
+- Autostart API composes the restore service and archive manifest repository from the existing MIS table.
+- Updated OpenAPI with request/response schemas and restore state values.
+
+**Boundary:** requests return not-found until an archive transition writes a verified manifest. No S3 RestoreObject call, scheduler or paid retrieval is implemented yet.
