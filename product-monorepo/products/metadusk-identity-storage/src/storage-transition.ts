@@ -70,7 +70,7 @@ export interface StorageTransitionRepository {
     readonly transitionId: string;
     readonly leaseId: string;
     readonly expectedVersion: number;
-  }): Promise<void>;
+  }): Promise<"DELETED" | "RETAINED">;
   releaseLease(input: { readonly transitionId: string; readonly leaseId: string }): Promise<void>;
 }
 
@@ -86,7 +86,7 @@ export interface StorageTransitionInput {
 export type StorageTransitionResult =
   | { readonly status: "BUSY" }
   | { readonly status: "CONFLICT" }
-  | { readonly status: "COMPLETED"; readonly digest: string; readonly destinationRef: string };
+  | { readonly status: "COMPLETED"; readonly digest: string; readonly destinationRef: string; readonly sourcePayloadRetained?: true };
 
 export interface StorageTransitionProgress {
   copyStarted(): Promise<void>;
@@ -241,13 +241,16 @@ export async function executeStorageTransition(
     }
     await progress?.sourceCommitted();
 
-    await repository.deleteSourcePayload({
+    const cleanup = await repository.deleteSourcePayload({
       transitionId: input.transitionId,
       leaseId: lease.leaseId,
       expectedVersion: input.expectedVersion,
     });
     await progress?.completed();
-    return { status: "COMPLETED", digest, destinationRef };
+    return {
+      status: "COMPLETED", digest, destinationRef,
+      ...(cleanup === "RETAINED" ? { sourcePayloadRetained: true as const } : {}),
+    };
   } finally {
     await repository.releaseLease({ transitionId: input.transitionId, leaseId: lease.leaseId });
   }
