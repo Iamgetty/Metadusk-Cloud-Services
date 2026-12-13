@@ -1,0 +1,151 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  executeStorageTransition,
+  lifecycleRecordDigest,
+  type LifecycleRecord,
+  type LifecycleSourceSnapshot,
+  type StorageTransitionRepository,
+} from "../src/storage-transition.js";
+
+const record: LifecycleRecord = {
+  tenantId: "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  identityId: "identity_0001",
+  recordId: "record_0001",
+  version: 3,
+  schemaVersion: 1,
+  data: { displayName: "Example", nested: { z: 1, a: true } },
+};
+const input = {
+  transitionId: "transition_00000001",
+  destination: "S3_GLACIER_FLEXIBLE_RETRIEVAL",
+  tenantId: record.tenantId,
+  identityId: record.identityId,
+  recordId: record.recordId,
+  expectedVersion: record.version,
+};
+
+function fakeRepository(options: {
+  busy?: boolean;
+  corruptDestination?: boolean;
+  commitConflict?: boolean;
+  transitioned?: boolean;
+} = {}) {
+  const calls: string[] = [];
+  let source: LifecycleSourceSnapshot | null = {
+    record,
+    state: options.transitioned ? "TRANSITIONED" : "ACTIVE",
+    ...(options.transitioned ? {
+      transitionId: input.transitionId,
+      destinationRef: input.destination + "/" + input.transitionId,
+      digest: lifecycleRecordDigest(record),
+    } : {}),
+  };
+  let destination: { record: LifecycleRecord; digest: string } | null = options.transitioned
+    ? { record, digest: lifecycleRecordDigest(record) }
+    : null;
+  let deleted = false;
+  const repository: StorageTransitionRepository = {
+    async acquireLease() {
+      calls.push("lease");
+      return options.busy ? null : { leaseId: "lease_00000001" };
+    },
+    async readSource() {
+      calls.push("read-source");
+      return source;
+    },
+    async writeDestination(command) {
+      calls.push("write-destination");
+      destination = { record: command.record, digest: command.digest };
+    },
+    async readDestination() {
+      calls.push("read-destination");
+      if (!destination) return null;
+      return options.corruptDestination
+        ? { record: destination.record, digest: "bad-digest" }
+        : destination;
+    },
+    async markSourceTransitioned(command) {
+      calls.push("mark-source");
+      if (options.commitConflict) return "CONFLICT";
+      source = {
+        record,
+        state: "TRANSITIONED",
+        transitionId: command.transitionId,
+        destinationRef: command.destinationRef,
+        digest: command.digest,
+      };
+      return "COMMITTED";
+    },
+    async deleteSourcePayload() {
+      calls.push("delete-source");
+      deleted = true;
+    },
+    async releaseLease() {
+      calls.push("release-lease");
+    },
+  };
+  return { repository, calls, wasDeleted: () => deleted };
+}
+
+test("digest is stable regardless of object key insertion order", () => {
+  const reversed: LifecycleRecord = {
+    ...record,
+    data: { nested: { a: true, z: 1 }, displayName: "Example" },
+  };
+  assert.equal(lifecycleRecordDigest(record), lifecycleRecordDigest(reversed));
+});
+
+test("copies, verifies, conditionally commits and only then deletes source", async () => {
+  const fake = fakeRepository();
+  const result = await executeStorageTransition(fake.repository, input);
+  assert.equal(result.status, "COMPLETED");
+  assert.equal(fake.wasDeleted(), true);
+  assert.ok(fake.calls.indexOf("read-destination") < fake.calls.indexOf("mark-source"));
+  assert.ok(fake.calls.indexOf("mark-source") < fake.calls.indexOf("delete-source"));
+  assert.equal(fake.calls.at(-1), "release-lease");
+});
+
+test("busy lease does not read or mutate source", async () => {
+  const fake = fakeRepository({ busy: true });
+  const result = await executeStorageTransition(fake.repository, input);
+  assert.deepEqual(result, { status: "BUSY" });
+  assert.deepEqual(fake.calls, ["lease"]);
+  assert.equal(fake.wasDeleted(), false);
+});
+
+test("destination verification failure retains source payload", async () => {
+  const fake = fakeRepository({ corruptDestination: true });
+  await assert.rejects(executeStorageTransition(fake.repository, input), /Destination verification failed/);
+  assert.equal(fake.wasDeleted(), false);
+  assert.equal(fake.calls.includes("mark-source"), false);
+});
+
+test("source version mismatch fails closed", async () => {
+  const fake = fakeRepository();
+  const changed: StorageTransitionRepository = {
+    ...fake.repository,
+    async readSource() {
+      return { record: { ...record, version: 4 }, state: "ACTIVE" };
+    },
+  };
+  const result = await executeStorageTransition(changed, input);
+  assert.deepEqual(result, { status: "CONFLICT" });
+  assert.equal(fake.wasDeleted(), false);
+});
+
+test("conditional source transition conflict retains the source", async () => {
+  const fake = fakeRepository({ commitConflict: true });
+  const result = await executeStorageTransition(fake.repository, input);
+  assert.deepEqual(result, { status: "CONFLICT" });
+  assert.equal(fake.wasDeleted(), false);
+});
+
+test("resumes a committed transition by verifying destination before cleanup", async () => {
+  const fake = fakeRepository({ transitioned: true });
+  const result = await executeStorageTransition(fake.repository, input);
+  assert.equal(result.status, "COMPLETED");
+  assert.equal(fake.calls.includes("write-destination"), false);
+  assert.equal(fake.calls.includes("mark-source"), false);
+  assert.equal(fake.wasDeleted(), true);
+});
