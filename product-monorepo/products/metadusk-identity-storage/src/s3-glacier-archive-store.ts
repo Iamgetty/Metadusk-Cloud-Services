@@ -37,7 +37,8 @@ function bodyChecksum(body: Uint8Array): string {
 function s3StorageClass(value: MisGlacierStorageClass): StorageClass {
   if (value === "S3_GLACIER_INSTANT_RETRIEVAL") return "GLACIER_IR";
   if (value === "S3_GLACIER_FLEXIBLE_RETRIEVAL") return "GLACIER";
-  return "DEEP_ARCHIVE";
+  if (value === "S3_GLACIER_DEEP_ARCHIVE") return "DEEP_ARCHIVE";
+  throw new Error("Unsupported MIS Glacier storage class.");
 }
 
 function isNotFound(error: unknown): boolean {
@@ -295,7 +296,7 @@ export class S3GlacierArchiveObjectStore implements Pick<StorageTransitionReposi
   }
 
   private validateArchiveRef(value: string): void {
-    if (!value.startsWith("mis/v1/") || value.includes("..") || value.startsWith("/") || value.length > 512) {
+    if (!/^mis\\/v1\\/[a-f0-9]{32}\\/[a-f0-9]{32}\\/[a-f0-9]{32}\\/[a-f0-9]{32}\\.json$/.test(value)) {
       throw new Error("Archive reference is invalid.");
     }
   }
