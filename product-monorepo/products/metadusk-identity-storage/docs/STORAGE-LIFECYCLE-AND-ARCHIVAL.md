@@ -85,7 +85,7 @@ The product branch now includes:
 - Resume path for a source already marked TRANSITIONED: it verifies the destination before retrying source cleanup.
 - `tests/storage-transition.test.ts`: tests for stable digests, safe operation ordering, busy leases, corrupted destination, source version conflicts, conditional commit conflicts and recovery after commit.
 
-This is an orchestration contract, not a production storage adapter. No DynamoDB warm-table adapter, S3 object adapter, lease persistence, durable lifecycle event, scheduler or AWS resource is implemented. Repository adapters must enforce tenant-scoped keys, idempotency by transition ID, and lease/version conditions atomically. A concrete destination reference must be supplied by the adapter in a future interface revision; the current coordinator derives a logical reference from the configured destination and transition ID, not a real S3 object URL.
+This is an orchestration contract, not a production storage adapter. No DynamoDB warm-table adapter, S3 object adapter, lease persistence, durable lifecycle event, scheduler or AWS resource is implemented. Repository adapters must enforce tenant-scoped keys, idempotency by transition ID, and lease/version conditions atomically. The destination adapter must return its durable opaque destination reference after writing; the coordinator validates it is non-empty and persists it in the source transition marker and lifecycle ledger. It must not expose raw bucket/object credentials or customer-facing direct storage access.
 
 
 ## Durable lifecycle operation ledger
