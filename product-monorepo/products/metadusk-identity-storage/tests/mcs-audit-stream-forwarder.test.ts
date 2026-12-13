@@ -63,3 +63,46 @@ test("HTTP MCS audit sink enforces HTTPS and idempotency", async () => {
   assert.equal(new Headers(captured?.headers).get("idempotency-key"), "stream-event-0001");
   assert.throws(() => new HttpMcsAuditSink("http://audit.mcs.example/events", "x".repeat(40)));
 });
+
+test("MCS audit projection recognises lifecycle-policy audit keys", () => {
+  const projected = projectMcsAuditRecord({
+    eventID: "stream-event-lifecycle",
+    eventName: "INSERT",
+    dynamodb: { NewImage: {
+      PK: { S: "TENANT#tnt_1234567890123456" },
+      SK: { S: "LIFECYCLE_POLICY_AUDIT#IDENTITY#id#RECORD#record#V#3" },
+      entityType: { S: "MIS_LIFECYCLE_POLICY_AUDIT" },
+      tenantId: { S: "tnt_1234567890123456" },
+      policyVersion: { N: "3" },
+      action: { S: "LIFECYCLE_POLICY_APPROVED" },
+      actorId: { S: "mcs_policy_approver" },
+      occurredAt: { S: "2026-12-13T00:00:00.000Z" },
+    } },
+  });
+  assert.ok(projected);
+  assert.equal(projected.version, 3);
+  assert.equal(projected.action, "LIFECYCLE_POLICY_APPROVED");
+});
+
+test("MCS audit projection maps monthly usage reconciliation records", () => {
+  const projected = projectMcsAuditRecord({
+    eventID: "stream-event-usage",
+    eventName: "INSERT",
+    dynamodb: { NewImage: {
+      PK: { S: "TENANT#tnt_1234567890123456" },
+      SK: { S: "USAGE_RECONCILIATION#2026-12#opaque-event" },
+      entityType: { S: "MIS_USAGE_RECONCILIATION" },
+      tenantId: { S: "tnt_1234567890123456" },
+      month: { S: "2026-12" },
+      previousCount: { N: "12" },
+      reconciledCount: { N: "10" },
+      drift: { N: "-2" },
+      appliedBy: { S: "mcs_operator" },
+      appliedAt: { S: "2026-12-13T00:00:00.000Z" },
+    } },
+  });
+  assert.ok(projected);
+  assert.equal(projected.action, "USAGE_RECONCILIATION_APPLIED");
+  assert.equal(projected.actorId, "mcs_operator");
+  assert.equal(projected.drift, -2);
+});
