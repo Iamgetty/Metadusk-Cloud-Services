@@ -25,9 +25,12 @@ MIS is consumed as a managed storage platform. Clients integrate through a versi
 
 The initial versioned API is designed around:
 - `POST /v1/identities/{identityId}/records` — create an approved record.
+- `GET /v1/identities/{identityId}/records?limit=25&cursor=...` — list records using cursor pagination (default 25; maximum 100 per page).
 - `GET /v1/identities/{identityId}/records/{recordId}` — retrieve a record.
 - `PUT /v1/identities/{identityId}/records/{recordId}` — update with optimistic concurrency.
 - `DELETE /v1/identities/{identityId}/records/{recordId}` — request policy-controlled deletion.
+
+The list response contains `items` and `nextCursor`; pass a non-null `nextCursor` unchanged as the next request's `cursor` parameter. Cursors are bound to the requested tenant/identity partition and are not DynamoDB keys.
 
 The API contract must not expose DynamoDB keys, AWS account details or internal infrastructure identifiers.
 
