@@ -152,6 +152,7 @@ test("restored archive read verifies object checksum and tenant-bound record dig
     tenantId: record.tenantId,
     identityId: record.identityId,
     recordId: record.recordId,
+    recordVersion: record.version,
     transitionId,
     archiveRef: written.destinationRef,
   });
