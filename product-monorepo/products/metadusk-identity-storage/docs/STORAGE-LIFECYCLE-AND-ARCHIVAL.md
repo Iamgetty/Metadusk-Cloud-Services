@@ -75,3 +75,14 @@ Outstanding:
 - Cross-tier export/deletion, backup/restore and failure-injection tests.
 
 No AWS resources, tables, buckets, IAM policies, queues, schedulers or paid retrievals have been created by this implementation.
+
+
+## Transition coordinator implementation update
+
+The product branch now includes:
+- `src/storage-transition.ts`: repository-port orchestration for lease acquisition, source/version validation, idempotent destination write, destination digest verification, conditional source transition and source-payload cleanup.
+- SHA-256 digest over canonicalized tenant/identity/record/version/schema/payload metadata.
+- Resume path for a source already marked TRANSITIONED: it verifies the destination before retrying source cleanup.
+- `tests/storage-transition.test.ts`: tests for stable digests, safe operation ordering, busy leases, corrupted destination, source version conflicts, conditional commit conflicts and recovery after commit.
+
+This is an orchestration contract, not a production storage adapter. No DynamoDB warm-table adapter, S3 object adapter, lease persistence, durable lifecycle event, scheduler or AWS resource is implemented. Repository adapters must enforce tenant-scoped keys, idempotency by transition ID, and lease/version conditions atomically. A concrete destination reference must be supplied by the adapter in a future interface revision; the current coordinator derives a logical reference from the configured destination and transition ID, not a real S3 object URL.
