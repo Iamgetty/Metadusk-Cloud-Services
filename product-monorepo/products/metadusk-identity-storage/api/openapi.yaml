@@ -209,7 +209,6 @@ paths:
       responses:
         '200':
           description: Restore operation status
-        '400': { description: Invalid request identifier }
           content:
             application/json:
               schema:
@@ -217,6 +216,7 @@ paths:
                 required: [restore]
                 properties:
                   restore: { $ref: '#/components/schemas/RestoreOperation' }
+        '400': { description: Invalid request identifier }
         '401': { description: Unauthenticated }
         '403': { description: Read scope required }
         '404': { description: Restore operation not found }
