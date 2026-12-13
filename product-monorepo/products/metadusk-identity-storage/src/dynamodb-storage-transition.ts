@@ -7,6 +7,7 @@ import {
   type DynamoDBDocumentClient,
 } from "@aws-sdk/lib-dynamodb";
 import type { S3GlacierArchiveObjectStore } from "./s3-glacier-archive-store.js";
+import { lifecycleRecordDigest } from "./storage-transition.js";
 import type {
   LifecycleRecord,
   LifecycleSourceSnapshot,
@@ -18,8 +19,9 @@ import type {
  * DynamoDB source-side transition adapter.
  *
  * The archive manifest and source transition marker are committed atomically.
- * Payload deletion is deliberately blocked until the customer API has an
- * archive-aware record representation and routes reads through restore.
+ * Payload deletion occurs only after destination verification, and leaves a
+ * durable ARCHIVED pointer that the customer repository resolves through the
+ * manifest and verified S3 archive reader.
  */
 export class ArchivePayloadCleanupBlockedError extends Error {
   constructor() {
@@ -53,6 +55,7 @@ interface StoredRecord extends LifecycleRecord {
   readonly archiveRef?: string;
   readonly archiveDigest?: string;
   readonly archiveTransitionId?: string;
+  readonly archiveStorageClass?: StorageArchiveDestination;
 }
 
 export class DynamoDbStorageTransitionRepository implements StorageTransitionRepository {
@@ -246,15 +249,133 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
     }
   }
 
-  async deleteSourcePayload(_input: {
+  async deleteSourcePayload(input: {
     readonly transitionId: string;
     readonly leaseId: string;
     readonly expectedVersion: number;
-  }): Promise<"RETAINED"> {
-    // Archive copy and manifest are committed, but the customer read path still
-    // depends on the hot payload. Report deferred cleanup without failing the
-    // already-safe archive transition or pretending the source was deleted.
-    return "RETAINED";
+  }): Promise<"DELETED" | "RETAINED"> {
+    const lease = await this.findLease(input.leaseId);
+    if (!lease || lease.transitionId !== input.transitionId ||
+        lease.expectedVersion !== input.expectedVersion) {
+      throw new Error("TRANSITION_LEASE_LOST");
+    }
+    const { tenantId, identityId, recordId, destination } = lease;
+    const key = {
+      PK: recordPartition(tenantId, identityId),
+      SK: recordSort(recordId),
+    };
+    const sourceResult = await this.client.send(new GetCommand({
+      TableName: this.tableName, Key: key, ConsistentRead: true,
+    }));
+    const source = sourceResult.Item as StoredRecord | undefined;
+    if (!source || source.version !== input.expectedVersion ||
+        source.archiveTransitionId !== input.transitionId ||
+        typeof source.archiveRef !== "string" ||
+        typeof source.archiveDigest !== "string") {
+      throw new Error("TRANSITION_SOURCE_CHANGED");
+    }
+
+    const destinationCheck = await this.archive.readDestination({
+      tenantId, identityId, recordId,
+      recordVersion: input.expectedVersion,
+      transitionId: input.transitionId,
+      destination,
+    });
+    if (!destinationCheck || destinationCheck.digest !== source.archiveDigest ||
+        (destinationCheck.record !== undefined &&
+          (destinationCheck.record.version !== input.expectedVersion ||
+           lifecycleRecordDigest(destinationCheck.record) !== source.archiveDigest))) {
+      throw new Error("ARCHIVE_DESTINATION_VERIFICATION_FAILED");
+    }
+
+    if (source.storageState === "ARCHIVED") return "DELETED";
+    if (source.storageState !== "ARCHIVE_PENDING_CLEANUP" || !source.data) {
+      throw new Error("TRANSITION_SOURCE_NOT_PENDING_CLEANUP");
+    }
+
+    const manifestResult = await this.client.send(new GetCommand({
+      TableName: this.tableName,
+      Key: manifestKey(tenantId, identityId, recordId),
+      ConsistentRead: true,
+    }));
+    const manifest = manifestResult.Item;
+    if (!manifest || manifest.entityType !== "MIS_ARCHIVE_MANIFEST" ||
+        manifest.state !== "ARCHIVE_PENDING_CLEANUP" ||
+        manifest.transitionId !== input.transitionId ||
+        manifest.recordVersion !== input.expectedVersion ||
+        manifest.digest !== source.archiveDigest ||
+        manifest.archiveRef !== source.archiveRef) {
+      throw new Error("ARCHIVE_MANIFEST_VERIFICATION_FAILED");
+    }
+
+    const now = this.now();
+    const nowEpoch = Math.floor(now.getTime() / 1000);
+    const timestamp = now.toISOString();
+    try {
+      await this.client.send(new TransactWriteCommand({
+        TransactItems: [
+          {
+            ConditionCheck: {
+              TableName: this.tableName,
+              Key: { PK: recordPartition(tenantId, identityId), SK: leaseSort(recordId) },
+              ConditionExpression: "leaseId = :leaseId AND transitionId = :transitionId AND expectedVersion = :version AND leaseUntil > :now",
+              ExpressionAttributeValues: {
+                ":leaseId": input.leaseId, ":transitionId": input.transitionId,
+                ":version": input.expectedVersion, ":now": nowEpoch,
+              },
+            },
+          },
+          {
+            ConditionCheck: {
+              TableName: this.tableName,
+              Key: { PK: "TENANT#" + tenantId, SK: "METADATA" },
+              ConditionExpression: "#status = :suspended",
+              ExpressionAttributeNames: { "#status": "status" },
+              ExpressionAttributeValues: { ":suspended": "SUSPENDED" },
+            },
+          },
+          {
+            Update: {
+              TableName: this.tableName,
+              Key,
+              UpdateExpression: "SET storageState = :archived, archiveCleanedAt = :now REMOVE #data",
+              ConditionExpression: "#version = :version AND storageState = :pending AND archiveTransitionId = :transitionId AND archiveDigest = :digest AND archiveRef = :archiveRef",
+              ExpressionAttributeNames: { "#version": "version", "#data": "data" },
+              ExpressionAttributeValues: {
+                ":archived": "ARCHIVED", ":pending": "ARCHIVE_PENDING_CLEANUP",
+                ":version": input.expectedVersion, ":transitionId": input.transitionId,
+                ":digest": source.archiveDigest, ":archiveRef": source.archiveRef, ":now": timestamp,
+              },
+            },
+          },
+          {
+            Update: {
+              TableName: this.tableName,
+              Key: manifestKey(tenantId, identityId, recordId),
+              UpdateExpression: "SET #state = :archived, archivedAt = :now",
+              ConditionExpression: "entityType = :manifestType AND #state = :pending AND transitionId = :transitionId AND recordVersion = :version AND digest = :digest",
+              ExpressionAttributeNames: { "#state": "state" },
+              ExpressionAttributeValues: {
+                ":manifestType": "MIS_ARCHIVE_MANIFEST", ":state": "ARCHIVED",
+                ":archived": "ARCHIVED", ":pending": "ARCHIVE_PENDING_CLEANUP",
+                ":transitionId": input.transitionId, ":version": input.expectedVersion,
+                ":digest": source.archiveDigest, ":now": timestamp,
+              },
+            },
+          },
+        ],
+      }));
+      return "DELETED";
+    } catch (error) {
+      if (error instanceof Error && error.name === "TransactionCanceledException") {
+        const latest = await this.client.send(new GetCommand({ TableName: this.tableName, Key, ConsistentRead: true }));
+        if (latest.Item?.storageState === "ARCHIVED" &&
+            latest.Item.version === input.expectedVersion &&
+            latest.Item.archiveTransitionId === input.transitionId &&
+            latest.Item.archiveDigest === source.archiveDigest) return "DELETED";
+      }
+      throw error;
+    }
   }
 
   async releaseLease(input: { readonly transitionId: string; readonly leaseId: string }): Promise<void> {
