@@ -13,7 +13,8 @@
 - `storage-lifecycle.ts`, `record-activity.ts`, `storage-lifecycle-inventory.ts`, `storage-activity-backfill.ts` — lifecycle policy, trusted activity, candidate inventory and verified baseline backfill.
 - `lifecycle-policy-resolver.ts`, `lifecycle-policy-control-plane.ts` — MCS lifecycle policy metadata and two-person approval domain modules.
 - `lifecycle-operation-ledger.ts`, `storage-transition.ts`, `dynamodb-storage-transition.ts` — durable transition state and source/destination orchestration.
-- `s3-glacier-archive-store.ts`, `storage-archive-manifest.ts` — cold archive adapter and manifest repository.
+- `s3-glacier-archive-store.ts`, `storage-archive-manifest.ts`, `dynamodb-archived-record.ts` — cold archive adapter, manifest repository, archive-aware reads and cold rehydration.
+- `dynamodb-warm-storage.ts` — atomic hot/warm movement and warm-to-hot rehydration.
 - `storage-restore-ledger.ts`, `storage-restore-service.ts`, `storage-restore-worker.ts` — tenant-authorized restore API domain, durable restore state and standalone worker execution logic.
 - `create-repository.ts` — AWS SDK repository/worker factories using the default credential chain.
 
@@ -23,6 +24,6 @@ Only the HTTP authentication layer may construct `AuthenticatedTenantContext`, f
 
 ## Runtime and lifecycle boundaries
 
-The API process does not start lifecycle, usage-outbox or restore workers. Factories and worker logic exist, but production scheduling, worker deployment, approved downstream sinks and operator workflows remain separate work. The restore worker currently verifies an archive and marks the temporary archive copy available while confirming the retained hot source still exists; it does not rehydrate or route customer GET/list to S3.
+The API process does not start lifecycle, usage-outbox or restore workers. Factories and worker logic exist, but production scheduling, worker deployment, approved downstream sinks and operator workflows remain separate work. Customer GET/list now resolves WARM and ARCHIVED pointers; Glacier Flexible/Deep Archive reads require an unexpired restore window. Warm and cold records rehydrate to hot before update/delete.
 
-Source payload cleanup is intentionally blocked until archive-aware reads and safe rehydration are implemented and tested. Do not bypass `ArchivePayloadCleanupBlockedError` or delete source payloads manually.
+Cold source payload cleanup is gated by `MIS_ARCHIVE_READS_ENABLED=true` in the lifecycle transition worker. Without that flag, cleanup returns SOURCE_RETAINED and the durable lifecycle operation remains resumable at SOURCE_COMMITTED. Do not bypass this gate or delete source payloads manually.
