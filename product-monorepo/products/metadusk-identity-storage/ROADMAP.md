@@ -85,11 +85,11 @@ Each batch has one bounded outcome. A batch is not complete merely because a typ
 | Batch | Work | Status |
 |---|---|---|
 | 1.1 | Record create/read/update/delete domain service and DynamoDB adapter | IMPLEMENTED |
-| 1.2 | Tenant-derived authorization, JWT/JWKS validation, scopes, prohibited-secret validation, optimistic concurrency | IMPLEMENTED; independent security review pending |
+| 1.2 | Tenant-derived authorization, JWT/JWKS validation, scopes, prohibited-secret validation, optimistic concurrency | IMPLEMENTED; customer and MCS JWT verifiers now require an explicit `exp` claim in addition to issuer/audience/signature/algorithm checks; missing-exp regression test added. Independent security review pending |
 | 1.3 | Query-only identity pagination, request limits, customer-safe record projection and audit events | IMPLEMENTED; API contract conformance review pending |
 | 1.4 | Foreign-tenant HTTP negative tests for GET/list/update/delete and authorization edge cases | IMPLEMENTED — HTTP regression test covers cross-tenant GET/list/update/delete and confirms owner data remains unchanged; earlier exact-head CI passed |
 | 1.5 | Validate DynamoDB expressions/transactions, concurrent writes and stale-version races | DYNAMODB LOCAL INTEGRATION SUITE PASSED CI #362 (hot CRUD, quota/idempotency, warm movement/read-through/rehydration, cold archive manifest rehydration, tenant audit, concurrent distributed rate limiting and usage counter reconciliation); isolated real AWS qualification remains pending and requires approval |
-| 1.6 | JWKS rotation/cache refresh, token expiry/clock skew, distributed throttling and OpenAPI/server conformance | CRYPTOGRAPHIC RS256/JWKS rotation, issuer/audience and expiry tests passed CI #326; DynamoDB-backed tenant-wide 120-request/60-second fixed-window limiter and OpenAPI operation-to-handler regression test passed CI #346/#362; full schema-level OpenAPI/server conformance and independent security review remain pending |
+| 1.6 | JWKS rotation/cache refresh, token expiry/clock skew, distributed throttling and OpenAPI/server conformance | CRYPTOGRAPHIC RS256/JWKS rotation, issuer/audience, expired-token and required-expiry-claim regression tests are present; DynamoDB-backed tenant-wide 120-request/60-second fixed-window limiter and OpenAPI operation-to-handler regression test passed earlier CI; this new required-`exp` hardening awaits exact-head CI. Full schema-level OpenAPI/server conformance and independent security review remain pending |
 
 **Exit gate:** complete cross-tenant HTTP matrix, contract tests, concurrency tests and independent security review. Unit fakes are not evidence of real DynamoDB behavior.
 
