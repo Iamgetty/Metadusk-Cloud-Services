@@ -133,6 +133,11 @@ export interface UsageEventSink {
   /** Must be idempotent by event.eventId; delivery is at-least-once. */
   deliver(event: PendingUsageEvent): Promise<void>;
 }
+export interface VerifiedUsageTenantInventory {
+  readonly verified: true;
+  readonly tenantIds: readonly string[];
+}
+
 export interface UsageOutboxRunResult {
   readonly discovered: number;
   readonly claimed: number;
@@ -170,6 +175,27 @@ export class UsageOutboxRunner {
     if (!Number.isSafeInteger(this.batchSize) || this.batchSize < 1 || this.batchSize > 100) throw new Error("batchSize must be between 1 and 100.");
     if (!Number.isSafeInteger(this.maxAttempts) || this.maxAttempts < 1 || this.maxAttempts > 100) throw new Error("maxAttempts must be between 1 and 100.");
     if (!Number.isSafeInteger(this.leaseMilliseconds) || this.leaseMilliseconds < 1_000 || this.leaseMilliseconds > 15 * 60_000) throw new Error("leaseMilliseconds must be between 1 second and 15 minutes.");
+  }
+
+  /**
+   * Processes a bounded MCS-attested tenant inventory. MIS never enumerates
+   * tenants itself and never performs a table Scan for outbox delivery.
+   */
+  async runVerifiedInventory(input: VerifiedUsageTenantInventory): Promise<readonly {
+    readonly tenantId: string;
+    readonly result: UsageOutboxRunResult;
+  }[]> {
+    if (input.verified !== true || !Array.isArray(input.tenantIds) ||
+        input.tenantIds.length < 1 || input.tenantIds.length > 100 ||
+        new Set(input.tenantIds).size !== input.tenantIds.length) {
+      throw new Error("A verified, unique tenant inventory of 1 to 100 tenants is required.");
+    }
+    for (const tenantId of input.tenantIds) assertTenantId(tenantId);
+    const results: Array<{ tenantId: string; result: UsageOutboxRunResult }> = [];
+    for (const tenantId of input.tenantIds) {
+      results.push({ tenantId, result: await this.runTenant(tenantId) });
+    }
+    return results;
   }
 
   async runTenant(tenantId: string): Promise<UsageOutboxRunResult> {
