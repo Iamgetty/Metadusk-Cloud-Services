@@ -7,7 +7,8 @@
 - `internal-control-plane-server.ts` — separately constructed MCS-only tenant administration HTTP listener; never mount on the customer API listener.
 - `api-server.ts` — customer HTTPS API routes, request parsing, metering, audit events and error mapping.
 - `dynamodb-identity-record-repository.ts` — conditional hot-store persistence, quota transactions and safe customer projection.
-- `tenant-control-plane.ts` — internal tenant metadata lifecycle domain and DynamoDB adapter.
+- `tenant-control-plane.ts` — internal tenant metadata lifecycle domain, transactional audit events and DynamoDB adapter.
+- `lifecycle-policy-control-plane.ts` — private MCS policy submission and two-person approval, exposed only through the internal control-plane listener.
 - `create-repository.ts` — AWS SDK repository, worker and explicit internal control-plane server factories.
 - `usage-metering.ts`, `usage-outbox.ts` — atomic admission/quota primitives and a separately invoked outbox worker primitive.
 - `storage-lifecycle.ts`, `record-activity.ts`, `storage-lifecycle-inventory.ts`, `storage-activity-backfill.ts` — lifecycle policy, trusted activity, candidate inventory and verified baseline backfill.
