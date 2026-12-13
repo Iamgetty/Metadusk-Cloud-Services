@@ -134,7 +134,7 @@ test("Glacier Instant Retrieval does not create an asynchronous restore", async 
 });
 
 test("rejects records that are not fully archived and invalid request parameters", async () => {
-  const h = harness({ ...manifest, state: "AVAILABLE" });
+  const h = harness({ ...manifest, state: "RESTORING" });
   await assert.rejects(h.service.requestRestore(context, {
     identityId: manifest.identityId,
     recordId: manifest.recordId,
