@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { GetCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
-import type { McsControlPlaneContext } from "./tenant-control-plane.js";
+import type { McsControlPlaneContext, TenantMetadata } from "./tenant-control-plane.js";
 
-export type OrganisationReviewStatus = "IN_REVIEW" | "NEEDS_INFORMATION" | "APPROVED" | "REJECTED";
+export type OrganisationReviewStatus = "IN_REVIEW" | "NEEDS_INFORMATION" | "APPROVED" | "REJECTED" | "PROVISIONED";
 
 export interface OrganisationReviewIntake {
   readonly organisationName: string;
@@ -45,6 +45,7 @@ export interface OrganisationReviewCase {
   readonly decisionBy?: string;
   readonly decidedAt?: string;
   readonly approvedConfiguration?: ApprovedOrganisationConfiguration;
+  readonly tenantId?: string;
 }
 
 export class OrganisationReviewAuthorizationError extends Error {
@@ -111,6 +112,7 @@ export interface OrganisationReviewRepository {
   get(reviewCaseId: string): Promise<OrganisationReviewCase | null>;
   decide(review: OrganisationReviewCase, expectedVersion: number): Promise<void>;
   resubmit(review: OrganisationReviewCase, expectedVersion: number): Promise<void>;
+  provisionTenant(review: OrganisationReviewCase, expectedVersion: number, tenant: TenantMetadata): Promise<void>;
 }
 
 export class OrganisationReviewService {
@@ -176,6 +178,46 @@ export class OrganisationReviewService {
     };
     await this.repository.resubmit(updated, expectedVersion);
     return updated;
+  }
+
+  async provisionApproved(
+    context: McsControlPlaneContext,
+    reviewCaseId: string,
+    expectedVersion: number,
+  ): Promise<{ review: OrganisationReviewCase; tenant: TenantMetadata }> {
+    requireScope(context, "mcs.mis.tenants.manage");
+    if (!/^orgrev_[A-Za-z0-9_-]{32,64}$/.test(reviewCaseId)) throw new Error("reviewCaseId is invalid.");
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) throw new Error("A positive expectedVersion is required.");
+    const current = await this.repository.get(reviewCaseId);
+    if (!current) throw new OrganisationReviewNotFoundError();
+    if (current.version !== expectedVersion || current.status !== "APPROVED" || !current.approvedConfiguration) {
+      throw new OrganisationReviewConflictError();
+    }
+    const timestamp = this.now().toISOString();
+    const tenant: TenantMetadata = {
+      tenantId: "tnt_" + this.newId(),
+      displayName: current.intake.organisationName,
+      region: current.approvedConfiguration.region,
+      retentionDays: current.approvedConfiguration.retentionDays,
+      storageLimitBytes: current.approvedConfiguration.storageLimitBytes,
+      monthlyRequestLimit: current.approvedConfiguration.monthlyRequestLimit,
+      status: "PROVISIONING",
+      version: 1,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      createdBy: context.actorId,
+      updatedBy: context.actorId,
+    };
+    const review: OrganisationReviewCase = {
+      ...current,
+      status: "PROVISIONED",
+      version: current.version + 1,
+      tenantId: tenant.tenantId,
+      updatedAt: timestamp,
+      updatedBy: context.actorId,
+    };
+    await this.repository.provisionTenant(review, expectedVersion, tenant);
+    return { review, tenant };
   }
 
   async decide(
@@ -267,6 +309,56 @@ export class DynamoDbOrganisationReviewRepository implements OrganisationReviewR
         { Put: {
           TableName: this.tableName,
           Item: this.auditItem(review, "ORGANISATION_REVIEW_RESUBMITTED"),
+          ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+        } },
+      ] }));
+    } catch (error) {
+      if (error instanceof Error && ["ConditionalCheckFailedException", "TransactionCanceledException"].includes(error.name)) {
+        throw new OrganisationReviewConflictError();
+      }
+      throw error;
+    }
+  }
+
+  async provisionTenant(review: OrganisationReviewCase, expectedVersion: number, tenant: TenantMetadata): Promise<void> {
+    const reviewPk = "ORG_REVIEW#" + review.reviewCaseId;
+    const tenantPk = "TENANT#" + tenant.tenantId;
+    try {
+      await this.client.send(new TransactWriteCommand({ TransactItems: [
+        { Put: {
+          TableName: this.tableName,
+          Item: { PK: reviewPk, SK: "CASE", entityType: "MIS_ORGANISATION_REVIEW", ...review },
+          ConditionExpression: "#version = :expected AND #status = :approved",
+          ExpressionAttributeNames: { "#version": "version", "#status": "status" },
+          ExpressionAttributeValues: { ":expected": expectedVersion, ":approved": "APPROVED" },
+        } },
+        { Put: {
+          TableName: this.tableName,
+          Item: this.auditItem(review, "ORGANISATION_REVIEW_TENANT_PROVISIONED"),
+          ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+        } },
+        { Put: {
+          TableName: this.tableName,
+          Item: { PK: tenantPk, SK: "METADATA", entityType: "MIS_TENANT", ...tenant },
+          ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+        } },
+        { Put: {
+          TableName: this.tableName,
+          Item: {
+            PK: tenantPk,
+            SK: "AUDIT#0000000001",
+            entityType: "MIS_TENANT_AUDIT",
+            tenantId: tenant.tenantId,
+            version: 1,
+            action: "TENANT_PROVISIONED_FROM_ORGANISATION_REVIEW",
+            actorId: tenant.createdBy,
+            occurredAt: tenant.createdAt,
+            status: tenant.status,
+            region: tenant.region,
+            retentionDays: tenant.retentionDays,
+            storageLimitBytes: tenant.storageLimitBytes,
+            monthlyRequestLimit: tenant.monthlyRequestLimit,
+          },
           ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)",
         } },
       ] }));
