@@ -36,7 +36,7 @@ test("HTTP usage sink rejects insecure or credential-bearing endpoints", () => {
   assert.throws(() => new HttpUsageEventSink("https://mcs.internal.example/usage?token=secret", "s".repeat(48)), /HTTPS/);
 });
 
-test("HTTP usage sink retries on non-success response without exposing response content", async () => {
+test("HTTP usage sink returns a retryable failure without exposing response content", async () => {
   const sink = new HttpUsageEventSink("https://mcs.internal.example/usage", "s".repeat(48), 2_000,
     async () => new Response("sensitive downstream response", { status: 503 }),
   );
