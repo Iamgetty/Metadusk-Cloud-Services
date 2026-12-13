@@ -86,7 +86,7 @@ export interface StorageTransitionInput {
 export type StorageTransitionResult =
   | { readonly status: "BUSY" }
   | { readonly status: "CONFLICT" }
-  | { readonly status: "COMPLETED"; readonly digest: string; readonly destinationRef: string; readonly sourcePayloadRetained?: true };
+  | { readonly status: "SOURCE_RETAINED"; readonly digest: string; readonly destinationRef: string; readonly sourcePayloadRetained: true }\n  | { readonly status: "COMPLETED"; readonly digest: string; readonly destinationRef: string };
 
 export interface StorageTransitionProgress {
   copyStarted(): Promise<void>;
@@ -248,11 +248,11 @@ export async function executeStorageTransition(
       leaseId: lease.leaseId,
       expectedVersion: input.expectedVersion,
     });
+    if (cleanup === "RETAINED") {
+      return { status: "SOURCE_RETAINED", digest, destinationRef, sourcePayloadRetained: true };
+    }
     await progress?.completed();
-    return {
-      status: "COMPLETED", digest, destinationRef,
-      ...(cleanup === "RETAINED" ? { sourcePayloadRetained: true as const } : {}),
-    };
+    return { status: "COMPLETED", digest, destinationRef };
   } finally {
     await repository.releaseLease({ transitionId: input.transitionId, leaseId: lease.leaseId });
   }
