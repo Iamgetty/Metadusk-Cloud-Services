@@ -69,7 +69,7 @@ function statusFor(error: unknown): number {
   if (error instanceof AuthenticationError) return 401;
   if (error instanceof RecordNotFoundError) return 404;
   if (error instanceof VersionConflictError) return 409;
-  if (error instanceof InvalidRecordError) return 400;
+  if (error instanceof InvalidRecordError || (error instanceof Error && /invalid pagination cursor|limit must be/i.test(error.message))) return 400;
   if (error && typeof error === "object" && "statusCode" in error && typeof error.statusCode === "number") return error.statusCode;
   if (error instanceof Error && /scope is required|not authorized/i.test(error.message)) return 403;
   return 500;
@@ -110,7 +110,8 @@ export function createMisApiServer(options: {
       }
 
       context = await authenticateBearer(request.headers.authorization, options.verifyToken);
-      const match = request.url?.match(/^\/v1\/identities\/([^/]+)\/records(?:\/([^/]+))?$/);
+      const parsedUrl = new URL(request.url ?? "/", "http://mis.internal");
+      const match = parsedUrl.pathname.match(/^\/v1\/identities\/([^/]+)\/records(?:\/([^/]+))?$/);
       if (!match) {
         writeJson(response, 404, { error: "not_found", requestId: id });
         return;
@@ -124,6 +125,14 @@ export function createMisApiServer(options: {
         await audit({ event: "record.created", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId: record.recordId, requestId: id, timestamp: new Date().toISOString() });
         response.setHeader("location", `/v1/identities/${encodeURIComponent(identityId)}/records/${encodeURIComponent(record.recordId)}`);
         writeJson(response, 201, record);
+        return;
+      }
+      if (request.method === "GET" && !recordId) {
+        const rawLimit = parsedUrl.searchParams.get("limit");
+        const limit = rawLimit === null ? 25 : Number(rawLimit);
+        const cursor = parsedUrl.searchParams.get("cursor") ?? undefined;
+        const page = await options.service.list(context, identityId, limit, cursor);
+        writeJson(response, 200, page);
         return;
       }
       if (request.method === "GET" && recordId) {
