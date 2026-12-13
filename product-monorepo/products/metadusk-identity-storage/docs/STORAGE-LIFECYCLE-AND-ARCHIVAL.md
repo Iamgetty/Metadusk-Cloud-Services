@@ -148,3 +148,15 @@ Implemented in `src/storage-activity-backfill.ts` and exposed through `createSto
 **Operational control:** MCS must keep the tenant suspended for the entire backfill and must not resume it until the operation is complete and reviewed. Each marker write is a DynamoDB transaction that condition-checks the tenant's SUSPENDED status and exact metadata version alongside the activity update. A concurrent resume or tenant metadata change therefore cancels the marker write; the worker stops and must be re-run only after MCS re-verification.
 
 This backfill does not infer activity from `createdAt` or `updatedAt`; the baseline must come from an independently verified source. It does not archive or delete any identity records.
+
+
+## MCS lifecycle policy metadata resolver
+
+Implemented in `src/lifecycle-policy-resolver.ts` and exposed through `createLifecyclePolicyMetadataResolver()`:
+
+- Reads policy items with strongly consistent `Get` from the existing MIS table.
+- Tenant policy key: `PK=TENANT#<tenant-id>`, `SK=LIFECYCLE_POLICY#IDENTITY#<identity-id>#RECORD#<record-id>`.
+- Requires entity type, exact tenant/identity/record ownership, APPROVED status, non-empty approver, valid approval timestamp, positive policy version and all required boolean classifications.
+- Calculates retention expiry from an explicit `retentionExpiresAt` timestamp using the injected clock.
+- Missing, pending, malformed or ownership-mismatched policy metadata returns null; the lifecycle inventory then fails closed.
+- The resolver is read-only. The MCS operator policy-authoring/approval workflow and audit trail are not implemented yet; no customer or API caller can create or approve these policy records through this resolver.
