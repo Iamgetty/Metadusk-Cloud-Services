@@ -4,7 +4,7 @@
 
 MIS counts **admitted API requests**, not only successful record operations. A request is admitted after bearer authentication, route matching and required request framing have passed, immediately before its record operation is invoked. An admitted request consumes one unit even if the subsequent record operation fails (for example, because a record does not exist or an optimistic version is stale). Health checks, unauthenticated requests, unmatched routes, unsupported methods and requests rejected by the in-process IP limiter are not admitted.
 
-The client should send a stable `X-Request-ID` for retries. MIS persists that ID as the tenant-scoped idempotency key. A repeat with the same tenant, ID, operation and UTC month is not counted again and is rejected with `409 request_already_admitted`; a reused ID for another operation/month is rejected as an idempotency conflict. MIS does not yet persist/replay the original HTTP response, so clients should retrieve current resource state after this response rather than blindly retrying a mutation with a new ID.
+The client should send a stable `X-Request-ID` for retries. MIS persists that ID as the tenant-scoped idempotency key. A repeat with the same tenant, ID, operation, fingerprint and UTC month is not counted again. Safe reads (`record.read`, `record.list`, `record.restore.status`) are executed again and return the current read result; duplicate mutations and restore requests return `409 request_already_admitted`. A reused ID for another operation/month or with a different fingerprint is rejected as an idempotency conflict. MIS does not yet persist/replay the original HTTP response, so clients should retrieve current resource state after this response rather than blindly retrying a mutation with a new ID.
 
 ## Atomic admission and durable outbox
 
@@ -52,8 +52,8 @@ Safety requirements:
 - Reconcile the storage aggregate against record metadata periodically.
 - Do not create new DynamoDB tables or indexes for this stage; the existing table's primary key supports these records.
 - IAM requires `dynamodb:GetItem` and `dynamodb:TransactWriteItems` for request admission, plus `dynamodb:Query` and `dynamodb:UpdateItem` for the leased outbox worker, in addition to the record API actions. Scope permissions to the exact MIS table ARN.
-- The API currently returns `409 request_already_admitted` for a duplicate request ID rather than replaying the prior response.
-- A concrete downstream sink, scheduler/tenant-inventory source, dead-letter review/replay operator workflow, stuck-event alerting and operational dashboards remain outstanding. The worker defaults to 12 attempts with a one-second exponential base capped at one hour; MCS must approve these defaults and define poison-event handling before production use.
+- Write operations still do not persist/replay their original HTTP response. Duplicate write requests return `409 request_already_admitted`; safe read retries are re-executed without incrementing usage twice.
+- The generic HTTPS sink adapter is implemented, but an approved endpoint/credential, scheduler/tenant-inventory source, dead-letter review/replay operator workflow, stuck-event alerting and operational dashboards remain outstanding. The worker defaults to 12 attempts with a one-second exponential base capped at one hour; MCS must approve these defaults and define poison-event handling before production use.
 - Request admission is now a hard quota boundary; commercial billing, invoice generation and payment collection are not implemented or approved.
 
 
