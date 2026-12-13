@@ -44,7 +44,7 @@ export interface StorageTransitionRepository {
     readonly destination: string;
     readonly record: LifecycleRecord;
     readonly digest: string;
-  }): Promise<void>;
+  }): Promise<{ readonly destinationRef: string }>;
   readDestination(input: {
     readonly transitionId: string;
     readonly destination: string;
@@ -192,13 +192,16 @@ export async function executeStorageTransition(
       destinationRef = source.destinationRef;
     } else {
       await progress?.copyStarted();
-      await repository.writeDestination({
+      const written = await repository.writeDestination({
         transitionId: input.transitionId,
         destination: input.destination,
         record: source.record,
         digest,
       });
-      destinationRef = input.destination + "/" + input.transitionId;
+      if (!written.destinationRef.trim()) {
+        throw new Error("Destination adapter did not return a durable destination reference.");
+      }
+      destinationRef = written.destinationRef;
     }
 
     const destination = await repository.readDestination({
