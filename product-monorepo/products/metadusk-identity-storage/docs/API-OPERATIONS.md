@@ -90,6 +90,9 @@ The customer API process does not start lifecycle, usage-outbox or restore worke
 - Glacier restore worker. It claims durable leases, requests/polls retrieval, verifies restored content and updates manifest/ledger. It is not auto-started.
 - Usage outbox runner. `createMcsUsageOutboxRunner()` builds the HTTPS sink adapter from runtime-injected configuration. MCS must still supply a verified tenant inventory and approved endpoint; delivery is at-least-once and deduplicated by `(tenantId,eventId)`.
 - Restore expiry worker. `createStorageRestoreExpiryWorker()` marks expired restore ledger entries using a bounded, MCS-verified inventory. S3's temporary restored copy expires under the requested restore window; MIS reads independently enforce the expiry timestamp.
+- Usage dead-letter replay. `createUsageDeadLetterReplayService()` requires `mcs.mis.usage.deadletter.replay`; each replay resets the bounded attempt counter and writes an audit record atomically.
+- Monthly usage reconciliation. `createUsageReconciliationService()` requires `mcs.mis.usage.reconcile`; preview/apply requires a SUSPENDED tenant and apply writes a durable audit record atomically.
+- Archive retrieval quote calculation. `quoteArchiveRestore()` accepts an MCS-approved, currently effective rate card and returns an itemized estimate only. No production rate card, customer quote endpoint or payment action is configured.
 
 No scheduler, sink, queue, Lambda, production worker or AWS resource is created by the repository code.
 
