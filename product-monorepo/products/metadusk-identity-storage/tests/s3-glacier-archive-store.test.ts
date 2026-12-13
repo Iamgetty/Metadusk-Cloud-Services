@@ -163,6 +163,7 @@ test("restored archive read verifies object checksum and tenant-bound record dig
     tenantId: "tnt_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     identityId: record.identityId,
     recordId: record.recordId,
+    recordVersion: record.version,
     transitionId,
     archiveRef: written.destinationRef,
   }), /does not match/);
