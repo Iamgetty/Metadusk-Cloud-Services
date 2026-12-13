@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { authenticateBearer, AuthenticationError, createJwtVerifier, type TokenVerifier } from "./auth.js";
 import { IdentityRecordService, RecordNotFoundError, VersionConflictError } from "./identity-record-service.js";
@@ -62,6 +62,24 @@ async function readJson(request: IncomingMessage): Promise<unknown> {
   }
 }
 
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  const object = value as Record<string, unknown>;
+  return "{" + Object.keys(object).sort().map((key) => JSON.stringify(key) + ":" + canonicalJson(object[key])).join(",") + "}";
+}
+
+function requestFingerprint(request: IncomingMessage, body?: unknown): string {
+  const url = new URL(request.url ?? "/", "http://mis.internal");
+  const material = [
+    request.method ?? "UNKNOWN",
+    url.pathname + url.search,
+    request.headers["if-match"] ?? "",
+    canonicalJson(body),
+  ].join("\n");
+  return createHash("sha256").update(material, "utf8").digest("hex");
+}
+
 function expectedVersion(request: IncomingMessage): number {
   const value = request.headers["if-match"];
   if (typeof value !== "string") throw Object.assign(new Error("If-Match header is required."), { statusCode: 428 });
@@ -99,7 +117,7 @@ export function createMisApiServer(options: {
     process.stdout.write(JSON.stringify({ level: "audit", ...event }) + "\n");
   });
 
-  const admitUsage = async (operation: MeteredOperation, context: AuthenticatedTenantContext, id: string) => {
+  const admitUsage = async (operation: MeteredOperation, context: AuthenticatedTenantContext, id: string, fingerprint: string) => {
     const requiredScope = operation === "record.read" || operation === "record.list" || operation.startsWith("record.restore.")
       ? "mis.records.read"
       : "mis.records.write";
@@ -111,6 +129,7 @@ export function createMisApiServer(options: {
       operation,
       occurredAt: new Date().toISOString(),
       storageDeltaBytes: 0,
+      requestFingerprint: fingerprint,
     });
     if (result === "duplicate") throw new DuplicateUsageEventError();
   };
@@ -142,7 +161,7 @@ export function createMisApiServer(options: {
       const restoreStatusMatch = parsedUrl.pathname.match(/^\/v1\/restores\/([^/]+)$/);
       if (request.method === "GET" && restoreStatusMatch) {
         if (!options.restoreService) throw new Error("Restore service is unavailable.");
-        await admitUsage("record.restore.status", context, id);
+        await admitUsage("record.restore.status", context, id, requestFingerprint(request));
         const restore = await options.restoreService.getRestoreStatus(context, decodeURIComponent(restoreStatusMatch[1] ?? ""));
         await audit({
           event: "restore.status.read",
@@ -169,7 +188,7 @@ export function createMisApiServer(options: {
         }
         const identityId = decodeURIComponent(restoreRequestMatch[1] ?? "");
         const recordId = decodeURIComponent(restoreRequestMatch[2] ?? "");
-        await admitUsage("record.restore.request", context, id);
+        await admitUsage("record.restore.request", context, id, requestFingerprint(request, body));
         const restore = await options.restoreService.requestRestore(context, {
           identityId,
           recordId,
@@ -199,7 +218,7 @@ export function createMisApiServer(options: {
 
       if (request.method === "POST" && !recordId) {
         const input = await readJson(request) as CreateIdentityRecordInput;
-        await admitUsage("record.create", context, id);
+        await admitUsage("record.create", context, id, requestFingerprint(request, input));
         const record = await options.service.create(context, identityId, input);
         await audit({ event: "record.created", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId: record.recordId, requestId: id, timestamp: new Date().toISOString() });
         response.setHeader("location", `/v1/identities/${encodeURIComponent(identityId)}/records/${encodeURIComponent(record.recordId)}`);
@@ -210,13 +229,13 @@ export function createMisApiServer(options: {
         const rawLimit = parsedUrl.searchParams.get("limit");
         const limit = rawLimit === null ? 25 : Number(rawLimit);
         const cursor = parsedUrl.searchParams.get("cursor") ?? undefined;
-        await admitUsage("record.list", context, id);
+        await admitUsage("record.list", context, id, requestFingerprint(request));
         const page = await options.service.list(context, identityId, limit, cursor);
         writeJson(response, 200, page);
         return;
       }
       if (request.method === "GET" && recordId) {
-        await admitUsage("record.read", context, id);
+        await admitUsage("record.read", context, id, requestFingerprint(request));
         const record = await options.service.get(context, identityId, recordId);
         await audit({ event: "record.read", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId, requestId: id, timestamp: new Date().toISOString() });
         writeJson(response, 200, record);
@@ -225,7 +244,7 @@ export function createMisApiServer(options: {
       if (request.method === "PUT" && recordId) {
         const input = await readJson(request) as CreateIdentityRecordInput;
         const version = expectedVersion(request);
-        await admitUsage("record.update", context, id);
+        await admitUsage("record.update", context, id, requestFingerprint(request, input));
         const record = await options.service.update(context, identityId, recordId, input, version);
         await audit({ event: "record.updated", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId, requestId: id, timestamp: new Date().toISOString() });
         response.setHeader("etag", `"${record.version}"`);
@@ -234,7 +253,7 @@ export function createMisApiServer(options: {
       }
       if (request.method === "DELETE" && recordId) {
         const version = expectedVersion(request);
-        await admitUsage("record.delete", context, id);
+        await admitUsage("record.delete", context, id, requestFingerprint(request));
         await options.service.delete(context, identityId, recordId, version);
         await audit({ event: "record.deleted", tenantId: context.tenantId, subjectId: context.subjectId, identityId, recordId, requestId: id, timestamp: new Date().toISOString() });
         response.writeHead(204, { "cache-control": "no-store" });
