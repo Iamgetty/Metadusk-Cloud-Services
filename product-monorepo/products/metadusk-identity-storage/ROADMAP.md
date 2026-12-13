@@ -31,6 +31,7 @@ The following is present on the current MIS implementation branch and has automa
 - Stable X-Request-ID idempotency prevents duplicate admission and rejects replay rather than re-executing the operation; response replay is not yet implemented.
 - Tenant provisioning supports an MCS-assigned monthlyRequestLimit; null means unlimited.
 - Suspended-tenant storage reconciliation primitive with dry-run/apply, MCS-verified identity inventory, Query-only traversal and conditional aggregate replacement.
+- Leased usage outbox worker primitive: tenant-partition Query pagination, conditional processing leases, crash lease recovery, at-least-once delivery contract, exponential retry scheduling and bounded DEAD_LETTER terminal state. A concrete downstream sink and scheduler are not configured.
 - Node container, non-root runtime, CI typecheck/build/test workflow and client/operations documentation.
 
 **Latest recorded verification:** CI run #58 passed on commit `30956d0b3a6e7191826bf404c5873d4a7e800149` (type-check, production build and full tests), including the OpenAPI/client/tenant-control documentation updates. CI evidence is branch-level only, not production qualification.
@@ -93,7 +94,8 @@ The following is present on the current MIS implementation branch and has automa
 - [x] Define request-count semantics as authenticated, admitted requests, UTC month boundaries, stable request IDs and duplicate rejection.
 - [x] Implement atomic monthly request quota admission under concurrency using a conditional counter update in the same transaction as the durable event.
 - [ ] Implement response replay or a recoverable request state machine for retries after admission but before operation completion.
-- [ ] Build downstream pending-event consumers with idempotent delivery, retry/backoff and dead-letter handling.
+- [x] Build the leased pending-event delivery runner with idempotent-sink contract, conditional claims, retry/backoff and bounded dead-letter state.
+- [ ] Connect an approved downstream sink and scheduler/tenant inventory source; add dead-letter review/replay and delivery observability.
 - [ ] Add reconciliation for usage events/monthly counters and operational drift alerts.
 - [ ] Add tenant usage reporting API/internal operator view with privacy-safe aggregates.
 - [ ] Define included allowances, overage behavior, suspension thresholds and customer-visible quota errors. No billing charges are included without a separately approved commercial design.
@@ -160,7 +162,7 @@ Work in this order; avoid jumping ahead to billing or launch:
 
 1. Continue the focused review of PR #6; tenant namespace mismatch is fixed and service-level isolation tests pass. Keep PR #5 → PR #6 dependency intact.
 2. Complete cross-tenant HTTP tests and DynamoDB integration qualification, including concurrent monthly admission and stale metadata/version races.
-3. Implement downstream pending-event consumers, response replay/recovery semantics and usage-counter reconciliation.
+3. Connect the leased outbox runner to an approved sink and scheduler, then implement response replay/recovery semantics and usage-counter reconciliation.
 4. Build the authenticated MCS operator workflow and organisation/application onboarding contracts.
 5. Implement retention, export and deletion workflows.
 6. Only then undertake production infrastructure, security qualification, SDKs and launch readiness.
