@@ -58,7 +58,7 @@ paths:
         '400': { description: Invalid limit or cursor }
         '401': { description: Unauthenticated }
         '403': { description: Not authorized or tenant inactive }
-        '409': { description: Request ID already admitted or idempotency conflict }
+        '409': { description: Request ID conflict, idempotency conflict, or archived record requires restore }
         '429': { description: Rate limited or monthly request quota exceeded }
     post:
       operationId: createIdentityRecord
@@ -123,7 +123,7 @@ paths:
         '401': { description: Unauthenticated }
         '403': { description: Not authorized or tenant inactive }
         '404': { description: Not found }
-        '409': { description: Version conflict or request ID already admitted }
+        '409': { description: Version conflict, idempotency conflict, or archived record requires restore }
         '413': { description: Request body too large }
         '428': { description: If-Match precondition required }
         '429': { description: Rate limited or monthly request quota exceeded }
@@ -238,7 +238,7 @@ components:
         data: { type: object, additionalProperties: true }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
-        storageStatus: { type: string, enum: [HOT, ARCHIVE_PENDING], description: Customer-safe storage lifecycle state; internal archive references are never exposed. }
+        storageStatus: { type: string, enum: [HOT, WARM, ARCHIVED, ARCHIVE_PENDING], description: Customer-safe storage lifecycle state; archived Flexible/Deep Archive records require an active restore before GET/list or mutation; internal archive references are never exposed. }
     RestoreRequest:
       type: object
       additionalProperties: false
