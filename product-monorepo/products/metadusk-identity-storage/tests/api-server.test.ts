@@ -35,12 +35,14 @@ class TestRepository implements IdentityRecordRepository {
 }
 
 test("HTTP API authenticates and creates tenant-scoped records", async (t) => {
+  const metered: string[] = [];
   const server = createMisApiServer({
     service: new IdentityRecordService(new TestRepository()),
     verifyToken: async (token) => {
       if (token !== "valid") throw new Error("bad token");
       return { sub: "client_app_01", tenant_id: "tenant_0001", scope: "mis.records.read mis.records.write" };
     },
+    usage: { async recordSuccessfulOperation(event) { metered.push(event.operation); } },
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -74,4 +76,22 @@ test("HTTP API authenticates and creates tenant-scoped records", async (t) => {
     headers: { authorization: "Bearer valid" },
   });
   assert.equal(fetched.status, 200);
+
+  const updated = await fetch(`${base}/v1/identities/identity_0001/records/${record.recordId}`, {
+    method: "PUT",
+    headers: {
+      authorization: "Bearer valid",
+      "content-type": "application/json",
+      "if-match": "\"1\"",
+    },
+    body: JSON.stringify({ recordType: "CONTACT_PROFILE", schemaVersion: 1, data: { displayName: "Updated" } }),
+  });
+  assert.equal(updated.status, 200);
+
+  const deleted = await fetch(`${base}/v1/identities/identity_0001/records/${record.recordId}`, {
+    method: "DELETE",
+    headers: { authorization: "Bearer valid", "if-match": "\"2\"" },
+  });
+  assert.equal(deleted.status, 204);
+  assert.deepEqual(metered, ["record.create", "record.list", "record.read", "record.update", "record.delete"]);
 });
