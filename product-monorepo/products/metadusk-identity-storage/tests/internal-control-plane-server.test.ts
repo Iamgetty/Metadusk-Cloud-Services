@@ -87,13 +87,19 @@ test("private MCS control plane authenticates, provisions, reads and transitions
   assert.equal(activatedTenant.status, "ACTIVE");
   assert.equal(activatedTenant.approvedBy, "mcs_reviewer_02");
 
+  const auditRead = await fetch(`${base}/internal/v1/tenants/${tenantId}/audit?limit=5`, {
+    headers: { authorization: "Bearer mcs-valid" },
+  });
+  assert.equal(auditRead.status, 200);
+  assert.deepEqual((await auditRead.json() as { events: unknown[] }).events, []);
+
   const stale = await fetch(`${base}/internal/v1/tenants/${tenantId}/status`, {
     method: "PATCH",
     headers: { authorization: "Bearer mcs-valid", "content-type": "application/json" },
     body: JSON.stringify({ status: "SUSPENDED", expectedVersion: 1 }),
   });
   assert.equal(stale.status, 409);
-  assert.deepEqual(audit, ["tenant.provisioned", "tenant.read", "tenant.status_changed"]);
+  assert.deepEqual(audit, ["tenant.provisioned", "tenant.read", "tenant.status_changed", "tenant.audit_read"]);
 });
 
 test("MCS tenant endpoint rejects unknown input fields", async (t) => {
