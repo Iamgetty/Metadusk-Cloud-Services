@@ -190,3 +190,17 @@ Implemented in `src/storage-restore-ledger.ts` and exposed through `createStorag
 - The ledger stores an opaque internal archive reference and no AWS credentials or customer-visible bucket/object access.
 
 **Not yet implemented:** S3 `RestoreObject` adapter, retrieval-tier/cost estimator, restore scheduler, restore API/status endpoint, temporary copy cleanup and archive integrity revalidation. The ledger is a durable state primitive only; it does not initiate paid retrievals or access S3 by itself.
+
+
+## Tenant-authorized restore request service
+
+Implemented in `src/storage-restore-service.ts`:
+
+- Requires verified tenant context with `mis.records.read`; tenant ownership is derived only from that context.
+- Looks up the archive manifest by tenant, identity and record; validates exact ownership and fully ARCHIVED state.
+- Derives a deterministic opaque restore ID from tenant ID and request ID, then checks the durable ledger before reading the manifest again. This preserves idempotent retries after the archive manifest transitions to RESTORING.
+- Glacier Instant Retrieval is rejected from the asynchronous restore flow because it supports direct retrieval; Flexible Retrieval and Deep Archive use the durable restore ledger.
+- Returns a customer-safe operation view containing restore ID, record version, storage class, status and availability timestamps. Internal archive references and AWS object details are never returned.
+- Status lookup is tenant-scoped; a different tenant receives not-found behavior.
+
+**Not yet wired:** archive-manifest DynamoDB adapter, public POST/status API routes, S3 restore worker and cost disclosure. The domain service is implemented but cannot initiate restoration without those adapters.
