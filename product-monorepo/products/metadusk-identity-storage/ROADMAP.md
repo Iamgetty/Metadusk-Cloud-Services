@@ -179,3 +179,31 @@ Work in this order; avoid jumping ahead to billing or launch:
 ## Definition of done for every phase
 
 A phase is complete only when its code is in the canonical workspace, automated tests cover success/failure/security boundaries, CI passes on the exact commit, documentation and runbooks match behavior, operational/security dependencies are identified, and the phase exit gate is evidenced. PR merge, infrastructure provisioning and production release are separate approval decisions.
+
+
+## Latest architecture decision — tiered storage (2026-12-13)
+
+**Direction approved:** MIS will use a three-tier storage architecture:
+- **Hot:** existing operational DynamoDB Standard table.
+- **Warm:** a separate DynamoDB Standard-IA table for records that still require DynamoDB millisecond access.
+- **Cold:** Amazon S3 Glacier for long-term archive with asynchronous restoration.
+
+DynamoDB table class applies to the whole table, not individual items. Standard and Standard-IA cannot be assigned per item in one table. A separate warm table and a reviewed cross-table movement protocol are therefore required; do not change the existing operational table's class to simulate item-level tiering.
+
+Implementation now includes:
+- `src/storage-lifecycle.ts`: pure lifecycle policy evaluator; it does not access AWS or move data.
+- `tests/storage-lifecycle.test.ts`: tests for hot→warm, cold eligibility, legal holds, expired retention, raw-document exclusion, missing access history and invalid thresholds.
+- `docs/STORAGE-LIFECYCLE-AND-ARCHIVAL.md`: tier architecture, safe movement protocol, restore contract, security and remaining work.
+
+Safety rules: trusted last-access time and MCS archival approval are required; legal holds block movement; expired retention goes to deletion/legal review rather than archival; raw identity documents remain excluded pending a separately approved object-storage design. Missing last-access history fails closed.
+
+**Not implemented:** cross-tier data movement, restore API/worker, trusted access-event capture, warm table, S3 bucket, IAM, scheduler or AWS resources. No provisioning or paid retrieval was performed.
+
+### Immediate execution queue update
+
+1. Complete storage lifecycle policy tests and CI verification on the current branch.
+2. Implement trusted last-access event capture and reconciliation without storing identity payloads in usage events.
+3. Design and test an idempotent copy → verify digest/metadata → conditional source transition → source cleanup protocol, including crash recovery.
+4. Define separate Standard-IA table and S3 object layout/IaC for review; do not provision without approval.
+5. Implement asynchronous restore operations and then cross-tier export/deletion safeguards.
+6. Continue the previously listed request recovery/replay and usage-counter reconciliation work; these remain open.
