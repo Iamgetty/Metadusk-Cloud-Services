@@ -37,12 +37,12 @@ test("private MCS control plane authenticates, provisions, reads and transitions
   const server = createMisInternalControlPlaneServer({
     tenants: service,
     verifyMcsToken: async (token) => {
-      if (token !== "mcs-valid" && token !== "mcs-no-scope" && token !== "mcs-approver") throw new Error("invalid token");
+      if (token !== "mcs-valid" && token !== "mcs-no-scope" && token !== "mcs-approver" && token !== "mcs-manage-only") throw new Error("invalid token");
       return {
         sub: token === "mcs-approver" ? "mcs_reviewer_02" : "mcs_operator_01",
         scope: token === "mcs-approver"
           ? "mcs.mis.tenants.manage mcs.mis.tenants.approve"
-          : token === "mcs-valid" ? "mcs.mis.tenants.manage" : "mcs.mis.tenants.read",
+          : token === "mcs-valid" ? "mcs.mis.tenants.manage mcs.mis.tenants.provision.unreviewed" : "mcs.mis.tenants.read",
       };
     },
     audit: async (event) => { audit.push(event.action); },
@@ -62,6 +62,13 @@ test("private MCS control plane authenticates, provisions, reads and transitions
     body: JSON.stringify({ displayName: "Blocked Org", region: "eu-north-1", retentionDays: 365 }),
   });
   assert.equal(forbidden.status, 403);
+
+  const managedOnly = await fetch(`${base}/internal/v1/tenants`, {
+    method: "POST",
+    headers: { authorization: "Bearer mcs-manage-only", "content-type": "application/json" },
+    body: JSON.stringify({ displayName: "Bypass Org", region: "eu-north-1", retentionDays: 365 }),
+  });
+  assert.equal(managedOnly.status, 403);
 
   const created = await fetch(`${base}/internal/v1/tenants`, {
     method: "POST",
@@ -111,7 +118,7 @@ test("MCS tenant endpoint rejects unknown input fields", async (t) => {
   const service = new TenantControlPlaneService(new MemoryTenantRepository());
   const server = createMisInternalControlPlaneServer({
     tenants: service,
-    verifyMcsToken: async () => ({ sub: "mcs_operator_01", scope: "mcs.mis.tenants.manage" }),
+    verifyMcsToken: async () => ({ sub: "mcs_operator_01", scope: "mcs.mis.tenants.manage mcs.mis.tenants.provision.unreviewed" }),
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");

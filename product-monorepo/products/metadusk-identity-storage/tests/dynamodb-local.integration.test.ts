@@ -10,6 +10,7 @@ import {
 import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbIdentityRecordRepository } from "../src/dynamodb-identity-record-repository.js";
 import { DynamoDbTenantMetadataRepository, TenantControlPlaneService } from "../src/tenant-control-plane.js";
+import { DynamoDbOrganisationReviewRepository, OrganisationReviewService } from "../src/organisation-review-control-plane.js";
 import { DynamoDbUsageReconciliationRepository, UsageReconciliationService } from "../src/usage-reconciliation.js";
 import { DynamoDbUsageRepository, IdempotencyConflictError } from "../src/usage-metering.js";
 import { DynamoDbUsageOutboxRepository, UsageDeadLetterReplayService } from "../src/usage-outbox.js";
@@ -69,6 +70,92 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
     () => new Date("2026-12-13T00:00:00.000Z"),
     () => "a".repeat(32),
   );
+  const organisationReviews = new OrganisationReviewService(
+    new DynamoDbOrganisationReviewRepository(document, hotTable),
+    () => new Date("2026-12-13T00:00:00.000Z"),
+    () => "c".repeat(32),
+  );
+  const reviewSubmitter = {
+    actorId: "mcs_org_intake_local",
+    scopes: ["mcs.mis.organisations.review"],
+  };
+  const reviewApprover = {
+    actorId: "mcs_org_approver_local",
+    scopes: ["mcs.mis.organisations.approve"],
+  };
+  const reviewIntake = {
+    organisationName: "DynamoDB Local Review Tenant",
+    legalEntityReference: "mcs-legal-local-001",
+    accountableContactReference: "mcs-contact-local-001",
+    servicePurpose: "Integration test for approved identity metadata storage.",
+    permittedDataCategories: ["ORGANISATION_PROFILE"],
+    residencyRequirement: "us-east-1 required for this synthetic integration test",
+    crossBorderRestrictions: "No additional transfer requested",
+    retentionRequirement: "Use the explicitly approved test retention value",
+    legalHoldExpectations: "No legal hold requested in synthetic test",
+    expectedMonthlyRecords: 100,
+    expectedMonthlyRequests: 1000,
+    requestedScopes: ["mis.records.read", "mis.records.write"],
+    evidenceReferences: ["mcs-evidence://local/review-001"],
+  };
+  const review = await organisationReviews.submit(reviewSubmitter, reviewIntake);
+  const approvedReview = await organisationReviews.decide(
+    reviewApprover,
+    review.reviewCaseId,
+    review.version,
+    "APPROVED",
+    "Synthetic integration approval.",
+    {
+      region: "us-east-1",
+      retentionDays: 90,
+      storageLimitBytes: 100_000,
+      monthlyRequestLimit: 1000,
+      approvedScopes: ["mis.records.read"],
+    },
+  );
+  const reviewProvisioner = {
+    actorId: "mcs_org_provisioner_local",
+    scopes: ["mcs.mis.tenants.manage"],
+  };
+  const provisionedFromReview = await organisationReviews.provisionApproved(
+    reviewProvisioner, review.reviewCaseId, approvedReview.version,
+  );
+  assert.equal(provisionedFromReview.tenant.tenantId, `tnt_${"c".repeat(32)}`);
+  assert.equal(provisionedFromReview.tenant.status, "PROVISIONING");
+  assert.equal(provisionedFromReview.tenant.region, "us-east-1");
+  assert.equal(provisionedFromReview.tenant.retentionDays, 90);
+  assert.equal(provisionedFromReview.tenant.monthlyRequestLimit, 1000);
+  assert.equal(provisionedFromReview.review.status, "PROVISIONED");
+  const reviewAudit = await document.send(new QueryCommand({
+    TableName: hotTable,
+    KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+    ExpressionAttributeValues: {
+      ":pk": `ORG_REVIEW#${review.reviewCaseId}`,
+      ":prefix": "AUDIT#",
+    },
+    ConsistentRead: true,
+  }));
+  assert.deepEqual(reviewAudit.Items?.map((item) => item.action), [
+    "ORGANISATION_REVIEW_SUBMITTED",
+    "ORGANISATION_REVIEW_APPROVED",
+    "ORGANISATION_REVIEW_TENANT_PROVISIONED",
+  ]);
+  const createdTenant = await document.send(new GetCommand({
+    TableName: hotTable,
+    Key: { PK: `TENANT#${provisionedFromReview.tenant.tenantId}`, SK: "METADATA" },
+    ConsistentRead: true,
+  }));
+  assert.equal(createdTenant.Item?.status, "PROVISIONING");
+  const createdTenantAudit = await document.send(new GetCommand({
+    TableName: hotTable,
+    Key: { PK: `TENANT#${provisionedFromReview.tenant.tenantId}`, SK: "AUDIT#0000000001" },
+    ConsistentRead: true,
+  }));
+  assert.equal(createdTenantAudit.Item?.action, "TENANT_PROVISIONED_FROM_ORGANISATION_REVIEW");
+  await assert.rejects(
+    organisationReviews.provisionApproved(reviewProvisioner, review.reviewCaseId, approvedReview.version),
+  );
+
   const operator = { actorId: "mcs_operator_local", scopes: ["mcs.mis.tenants.manage"] };
   const approver = {
     actorId: "mcs_approver_local",
