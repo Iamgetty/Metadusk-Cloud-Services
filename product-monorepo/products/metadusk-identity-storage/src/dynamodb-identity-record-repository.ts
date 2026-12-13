@@ -13,6 +13,10 @@ function partitionKey(tenantId: string, identityId: string): string {
   return `TENANT#${tenantId}#IDENTITY#${identityId}`;
 }
 
+export class RecordTransitionInProgressError extends Error {
+  constructor() { super("Identity record is undergoing a storage transition."); this.name = "RecordTransitionInProgressError"; }
+}
+
 export class StorageQuotaExceededError extends Error {
   constructor() { super("Tenant storage quota exceeded."); this.name = "StorageQuotaExceededError"; }
 }
@@ -100,10 +104,10 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
               Item: item,
               ConditionExpression: command.expectedVersion === undefined
                 ? "attribute_not_exists(PK) AND attribute_not_exists(SK)"
-                : "#version = :expectedVersion",
+                : "#version = :expectedVersion AND (attribute_not_exists(storageState) OR storageState = :hot)",
               ...(command.expectedVersion === undefined ? {} : {
                 ExpressionAttributeNames: { "#version": "version" },
-                ExpressionAttributeValues: { ":expectedVersion": command.expectedVersion },
+                ExpressionAttributeValues: { ":expectedVersion": command.expectedVersion, ":hot": "HOT" },
               }),
             },
           },
@@ -161,7 +165,13 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
       ConsistentRead: true,
     }));
     if (!result.Item) return null;
-    const { PK: _pk, SK: _sk, entityType: _entityType, ...record } = result.Item;
+    const {
+      PK: _pk, SK: _sk, entityType: _entityType,
+      storageState: _storageState, archiveRef: _archiveRef,
+      archiveDigest: _archiveDigest, archiveTransitionId: _archiveTransitionId,
+      archiveStorageClass: _archiveStorageClass, archiveMarkedAt: _archiveMarkedAt,
+      ...record
+    } = result.Item;
     return record as IdentityRecord;
   }
 
@@ -223,9 +233,9 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
             Delete: {
               TableName: this.tableName,
               Key: { PK: partitionKey(input.tenantId, input.identityId), SK: sortKey(input.recordId) },
-              ConditionExpression: "#version = :expectedVersion",
+              ConditionExpression: "#version = :expectedVersion AND (attribute_not_exists(storageState) OR storageState = :hot)",
               ExpressionAttributeNames: { "#version": "version" },
-              ExpressionAttributeValues: { ":expectedVersion": input.expectedVersion },
+              ExpressionAttributeValues: { ":expectedVersion": input.expectedVersion, ":hot": "HOT" },
             },
           },
           {
