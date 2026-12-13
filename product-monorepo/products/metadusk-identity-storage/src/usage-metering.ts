@@ -171,7 +171,7 @@ export class DynamoDbUsageRepository implements UsageRepository {
 
   async get(tenantId: string, month: string): Promise<{ successfulRequests: number; storageBytes: number }> {
     if (!/^tnt_[A-Za-z0-9_-]{16,80}$/.test(tenantId)) throw new InvalidUsageEventError("tenantId is invalid.");
-    if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new InvalidUsageEventError("month must use YYYY-MM.");
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new InvalidUsageEventError("month must use YYYY-MM.");
     const [monthly, storage] = await Promise.all([
       this.client.send(new GetCommand({ TableName: this.tableName, Key: { PK: `TENANT#${tenantId}`, SK: `USAGE#${month}` }, ConsistentRead: true })),
       this.client.send(new GetCommand({ TableName: this.tableName, Key: { PK: `TENANT#${tenantId}`, SK: "USAGE#STORAGE" }, ConsistentRead: true })),
