@@ -6,15 +6,19 @@ MIS records successful-operation usage as an append-only event and maintains two
 - Current stored record payload bytes: `PK=TENANT#<tenant-id>`, `SK=USAGE#STORAGE`.
 - Idempotency event: `PK=TENANT#<tenant-id>`, `SK=USAGE_EVENT#<event-id>`.
 
-The event, monthly request increment and storage-byte delta are written in one DynamoDB transaction. Event IDs must be opaque, unique and stable across retries. The transaction prevents duplicate usage increments when a caller retries the same event.
+The event and monthly request increment are written in one DynamoDB transaction. Event IDs must be opaque, unique and stable across retries. The transaction prevents duplicate request increments when a caller retries the same event. The current storage-byte aggregate is updated separately but atomically with each identity-record create, update or delete.
 
-Storage deltas are signed: create adds payload bytes, update adds the difference between new and old payload size, delete subtracts the deleted payload size. Read/list operations add zero storage bytes.
+Storage deltas are signed: create adds payload bytes, update adds the difference between new and old payload size, delete subtracts the deleted payload size. Read/list operations do not modify the storage aggregate. Monthly operation events are recorded separately from record-storage accounting to avoid double counting.
 
 ## Quota reporting
 The metering service accepts the tenant's configured monthly request and storage limits and reports whether either threshold has been exceeded. A null limit means no limit has been configured. The quota snapshot is a reporting/monitoring view, not a reservation.
 
-## Important enforcement boundary
-This stage implements durable metering and quota visibility, not hard write admission. A read-then-write quota check can race under concurrent requests. Hard enforcement must be implemented with an atomic reservation/commit workflow integrated with record mutations (or a transactional outbox/reservation design) before quotas are advertised as enforced. Do not block or reject customer writes based only on a stale snapshot.
+## Storage quota enforcement
+Record create, update and delete now use DynamoDB transactions that couple the record mutation with the storage-byte aggregate. Each transaction condition-checks the tenant metadata version, ACTIVE lifecycle state and configured storage limit. Positive storage deltas are admitted only when the resulting aggregate remains within the configured limit; updates account for the difference between old and new payload sizes; deletes release the exact stored payload bytes. Concurrent writes cannot both consume the same remaining capacity.
+
+A tenant with no configured storage limit has no storage cap. Tenant provisioning accepts an explicit `storageLimitBytes` value or null. The public API does not expose quota configuration.
+
+Monthly request quota remains reporting-only. A separate atomic request-admission design is required before monthly request limits can be enforced; do not advertise them as hard limits.
 
 ## Data and privacy
 Usage events contain tenant ID, operation name, timestamp, event ID and storage byte delta only. They must never contain identity record payloads, document contents, email addresses, phone numbers, government identifiers, tokens or credentials.
