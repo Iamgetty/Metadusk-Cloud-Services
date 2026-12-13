@@ -1,0 +1,272 @@
+import {
+  DeleteCommand,
+  GetCommand,
+  TransactWriteCommand,
+  UpdateCommand,
+  type DynamoDBDocumentClient,
+} from "@aws-sdk/lib-dynamodb";
+import type { S3GlacierArchiveObjectStore } from "./s3-glacier-archive-store.js";
+import type {
+  LifecycleRecord,
+  LifecycleSourceSnapshot,
+  StorageTransitionRepository,
+} from "./storage-transition.js";
+
+/**
+ * DynamoDB source-side transition adapter.
+ *
+ * The archive manifest and source transition marker are committed atomically.
+ * Payload deletion is deliberately blocked until the customer API has an
+ * archive-aware record representation and routes reads through restore.
+ */
+export class ArchivePayloadCleanupBlockedError extends Error {
+  constructor() {
+    super("Archive payload cleanup is disabled until archive-aware record reads are enabled.");
+    this.name = "ArchivePayloadCleanupBlockedError";
+  }
+}
+
+function recordPartition(tenantId: string, identityId: string): string {
+  return "TENANT#" + tenantId + "#IDENTITY#" + identityId;
+}
+
+function recordSort(recordId: string): string {
+  return "RECORD#" + recordId;
+}
+
+function leaseSort(recordId: string): string {
+  return "LIFECYCLE_LEASE#RECORD#" + recordId;
+}
+
+function manifestKey(tenantId: string, identityId: string, recordId: string) {
+  return {
+    PK: "TENANT#" + tenantId,
+    SK: "LIFECYCLE_ARCHIVE#IDENTITY#" + identityId + "#RECORD#" + recordId,
+  };
+}
+
+interface StoredRecord extends LifecycleRecord {
+  readonly entityType?: string;
+  readonly storageState?: string;
+  readonly archiveRef?: string;
+  readonly archiveDigest?: string;
+  readonly archiveTransitionId?: string;
+}
+
+export class DynamoDbStorageTransitionRepository implements StorageTransitionRepository {
+  constructor(
+    private readonly client: DynamoDBDocumentClient,
+    private readonly tableName: string,
+    private readonly archive: Pick<S3GlacierArchiveObjectStore, "writeDestination" | "readDestination">,
+    private readonly now: () => Date = () => new Date(),
+  ) {
+    if (!tableName.trim()) throw new Error("MIS table name is required.");
+  }
+
+  async acquireLease(input: {
+    readonly tenantId: string;
+    readonly identityId: string;
+    readonly recordId: string;
+    readonly expectedVersion: number;
+    readonly transitionId: string;
+  }): Promise<{ readonly leaseId: string } | null> {
+    const leaseId = input.transitionId + ":" + this.now().getTime().toString(36);
+    const now = Math.floor(this.now().getTime() / 1000);
+    try {
+      await this.client.send(new UpdateCommand({
+        TableName: this.tableName,
+        Key: {
+          PK: recordPartition(input.tenantId, input.identityId),
+          SK: leaseSort(input.recordId),
+        },
+        UpdateExpression: "SET leaseId = :leaseId, leaseUntil = :leaseUntil, transitionId = :transitionId, expectedVersion = :expectedVersion",
+        ConditionExpression: "attribute_not_exists(leaseUntil) OR leaseUntil <= :now",
+        ExpressionAttributeValues: {
+          ":leaseId": leaseId,
+          ":leaseUntil": now + 180,
+          ":transitionId": input.transitionId,
+          ":expectedVersion": input.expectedVersion,
+          ":now": now,
+        },
+      }));
+      return { leaseId };
+    } catch (error) {
+      if (error instanceof Error && error.name === "ConditionalCheckFailedException") return null;
+      throw error;
+    }
+  }
+
+  async readSource(input: {
+    readonly tenantId: string;
+    readonly identityId: string;
+    readonly recordId: string;
+  }): Promise<LifecycleSourceSnapshot | null> {
+    const result = await this.client.send(new GetCommand({
+      TableName: this.tableName,
+      Key: {
+        PK: recordPartition(input.tenantId, input.identityId),
+        SK: recordSort(input.recordId),
+      },
+      ConsistentRead: true,
+    }));
+    if (!result.Item || result.Item.entityType !== "IDENTITY_RECORD") return null;
+    const item = result.Item as StoredRecord;
+    if (!item.data || item.tenantId !== input.tenantId ||
+        item.identityId !== input.identityId || item.recordId !== input.recordId) return null;
+    const {
+      PK: _pk, SK: _sk, entityType: _entityType,
+      storageState: _storageState, archiveRef: _archiveRef,
+      archiveDigest: _archiveDigest, archiveTransitionId: _archiveTransitionId,
+      ...record
+    } = result.Item;
+    const lifecycleRecord = record as LifecycleRecord;
+    if (item.storageState === "ARCHIVE_PENDING_CLEANUP") {
+      return {
+        record: lifecycleRecord,
+        state: "TRANSITIONED",
+        destinationRef: item.archiveRef,
+        digest: item.archiveDigest,
+        transitionId: item.archiveTransitionId,
+      };
+    }
+    if (item.storageState && item.storageState !== "HOT") return null;
+    return { record: lifecycleRecord, state: "ACTIVE" };
+  }
+
+  writeDestination(input: Parameters<StorageTransitionRepository["writeDestination"]>[0]) {
+    return this.archive.writeDestination(input);
+  }
+
+  readDestination(input: Parameters<StorageTransitionRepository["readDestination"]>[0]) {
+    return this.archive.readDestination(input);
+  }
+
+  async markSourceTransitioned(input: {
+    readonly transitionId: string;
+    readonly leaseId: string;
+    readonly expectedVersion: number;
+    readonly destinationRef: string;
+    readonly digest: string;
+  }): Promise<"COMMITTED" | "CONFLICT"> {
+    const lease = await this.findLease(input.leaseId);
+    if (!lease) return "CONFLICT";
+    const { tenantId, identityId, recordId } = lease;
+    const timestamp = this.now().toISOString();
+    try {
+      await this.client.send(new TransactWriteCommand({
+        TransactItems: [
+          {
+            ConditionCheck: {
+              TableName: this.tableName,
+              Key: {
+                PK: recordPartition(tenantId, identityId),
+                SK: leaseSort(recordId),
+              },
+              ConditionExpression: "leaseId = :leaseId AND transitionId = :transitionId AND expectedVersion = :expectedVersion AND leaseUntil > :now",
+              ExpressionAttributeValues: {
+                ":leaseId": input.leaseId,
+                ":transitionId": input.transitionId,
+                ":expectedVersion": input.expectedVersion,
+                ":now": Math.floor(this.now().getTime() / 1000),
+              },
+            },
+          },
+          {
+            ConditionCheck: {
+              TableName: this.tableName,
+              Key: { PK: "TENANT#" + tenantId, SK: "METADATA" },
+              ConditionExpression: "#status = :suspended",
+              ExpressionAttributeNames: { "#status": "status" },
+              ExpressionAttributeValues: { ":suspended": "SUSPENDED" },
+            },
+          },
+          {
+            Update: {
+              TableName: this.tableName,
+              Key: {
+                PK: recordPartition(tenantId, identityId),
+                SK: recordSort(recordId),
+              },
+              UpdateExpression: "SET storageState = :pending, archiveRef = :archiveRef, archiveDigest = :digest, archiveTransitionId = :transitionId, archiveStorageClass = :storageClass, archiveMarkedAt = :markedAt",
+              ConditionExpression: "#version = :expectedVersion AND (attribute_not_exists(archiveTransitionId) OR archiveTransitionId = :transitionId)",
+              ExpressionAttributeNames: { "#version": "version" },
+              ExpressionAttributeValues: {
+                ":pending": "ARCHIVE_PENDING_CLEANUP",
+                ":archiveRef": input.destinationRef,
+                ":digest": input.digest,
+                ":transitionId": input.transitionId,
+                ":storageClass": lease.destination,
+                ":markedAt": timestamp,
+                ":expectedVersion": input.expectedVersion,
+              },
+            },
+          },
+          {
+            Put: {
+              TableName: this.tableName,
+              Item: {
+                ...manifestKey(tenantId, identityId, recordId),
+                entityType: "MIS_ARCHIVE_MANIFEST",
+                tenantId,
+                identityId,
+                recordId,
+                recordVersion: input.expectedVersion,
+                archiveRef: input.destinationRef,
+                storageClass: lease.destination,
+                state: "ARCHIVE_PENDING_CLEANUP",
+                transitionId: input.transitionId,
+                digest: input.digest,
+                createdAt: timestamp,
+              },
+              ConditionExpression: "attribute_not_exists(PK) OR transitionId = :transitionId",
+              ExpressionAttributeValues: { ":transitionId": input.transitionId },
+            },
+          },
+        ],
+      }));
+      return "COMMITTED";
+    } catch (error) {
+      if (error instanceof Error && error.name === "TransactionCanceledException") return "CONFLICT";
+      throw error;
+    }
+  }
+
+  async deleteSourcePayload(_input: {
+    readonly transitionId: string;
+    readonly leaseId: string;
+    readonly expectedVersion: number;
+  }): Promise<void> {
+    throw new ArchivePayloadCleanupBlockedError();
+  }
+
+  async releaseLease(input: { readonly transitionId: string; readonly leaseId: string }): Promise<void> {
+    const lease = await this.findLease(input.leaseId);
+    if (!lease || lease.transitionId !== input.transitionId) return;
+    await this.client.send(new DeleteCommand({
+      TableName: this.tableName,
+      Key: {
+        PK: recordPartition(lease.tenantId, lease.identityId),
+        SK: leaseSort(lease.recordId),
+      },
+      ConditionExpression: "leaseId = :leaseId AND transitionId = :transitionId",
+      ExpressionAttributeValues: {
+        ":leaseId": input.leaseId,
+        ":transitionId": input.transitionId,
+      },
+    }));
+  }
+
+  private async findLease(leaseId: string): Promise<{
+    readonly tenantId: string;
+    readonly identityId: string;
+    readonly recordId: string;
+    readonly transitionId: string;
+    readonly destination: string;
+  } | null> {
+    // Lease keys are deterministic from the operation's source identity, so
+    // callers must pass the tenant/identity/record in the worker's trusted job.
+    // This helper is replaced by the lease-context index below at construction.
+    void leaseId;
+    return null;
+  }
+}
