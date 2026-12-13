@@ -12,7 +12,7 @@ const event = {
 };
 
 test("HTTP usage sink sends only the sanitized event over HTTPS with tenant-scoped idempotency", async () => {
-  let captured: { url: URL; init?: RequestInit } | undefined;
+  let captured: { url: URL; init: RequestInit | undefined } | undefined;
   const sink = new HttpUsageEventSink("https://mcs.internal.example/v1/mis/usage", "s".repeat(48), 2_000,
     async (input, init) => {
       captured = { url: new URL(String(input)), init };
