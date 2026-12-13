@@ -262,3 +262,70 @@ test("HTTP API returns a stable conflict when a record is locked for archival tr
   assert.equal(updated.status, 409);
   assert.equal((await updated.json() as { error: string }).error, "record_transition_in_progress");
 });
+
+test("HTTP API enforces tenant isolation for GET, list, update and delete", async (t) => {
+  const repository = new TestRepository();
+  const tenantA = "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const tenantB = "tnt_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const server = createMisApiServer({
+    service: new IdentityRecordService(repository),
+    verifyToken: async (token) => {
+      if (token === "tenant-a") return { sub: "app_a", tenant_id: tenantA, scope: "mis.records.read mis.records.write" };
+      if (token === "tenant-b") return { sub: "app_b", tenant_id: tenantB, scope: "mis.records.read mis.records.write" };
+      throw new Error("invalid token");
+    },
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address() as AddressInfo;
+  const base = `http://127.0.0.1:${address.port}`;
+  const auth = (token: string) => ({ authorization: `Bearer ${token}` });
+
+  const created = await fetch(`${base}/v1/identities/identity_0001/records`, {
+    method: "POST",
+    headers: { ...auth("tenant-a"), "content-type": "application/json", "x-request-id": "req_tenant_create_01" },
+    body: JSON.stringify({ recordType: "CONTACT_PROFILE", schemaVersion: 1, data: { displayName: "Tenant A private" } }),
+  });
+  assert.equal(created.status, 201);
+  const record = await created.json() as IdentityRecord;
+
+  const foreignRead = await fetch(`${base}/v1/identities/identity_0001/records/${record.recordId}`, {
+    headers: { ...auth("tenant-b"), "x-request-id": "req_tenant_read_0001" },
+  });
+  assert.equal(foreignRead.status, 404);
+  assert.equal((await foreignRead.json() as { error: string }).error, "not_found");
+
+  const foreignList = await fetch(`${base}/v1/identities/identity_0001/records?limit=10`, {
+    headers: { ...auth("tenant-b"), "x-request-id": "req_tenant_list_0001" },
+  });
+  assert.equal(foreignList.status, 200);
+  assert.deepEqual((await foreignList.json() as { items: IdentityRecord[] }).items, []);
+
+  const foreignUpdate = await fetch(`${base}/v1/identities/identity_0001/records/${record.recordId}`, {
+    method: "PUT",
+    headers: {
+      ...auth("tenant-b"), "content-type": "application/json",
+      "if-match": `"${record.version}"`, "x-request-id": "req_tenant_update_01",
+    },
+    body: JSON.stringify({ recordType: "CONTACT_PROFILE", schemaVersion: 1, data: { displayName: "Attacker overwrite" } }),
+  });
+  assert.equal(foreignUpdate.status, 404);
+
+  const foreignDelete = await fetch(`${base}/v1/identities/identity_0001/records/${record.recordId}`, {
+    method: "DELETE",
+    headers: {
+      ...auth("tenant-b"), "if-match": `"${record.version}"`,
+      "x-request-id": "req_tenant_delete_01",
+    },
+  });
+  assert.equal(foreignDelete.status, 404);
+
+  const ownerRead = await fetch(`${base}/v1/identities/identity_0001/records/${record.recordId}`, {
+    headers: { ...auth("tenant-a"), "x-request-id": "req_owner_read_00001" },
+  });
+  assert.equal(ownerRead.status, 200);
+  const ownerRecord = await ownerRead.json() as IdentityRecord;
+  assert.equal(ownerRecord.tenantId, tenantA);
+  assert.deepEqual(ownerRecord.data, { displayName: "Tenant A private" });
+});
