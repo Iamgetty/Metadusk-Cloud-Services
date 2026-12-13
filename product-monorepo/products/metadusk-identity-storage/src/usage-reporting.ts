@@ -114,7 +114,7 @@ export class UsageReportingService {
       throw new UsageReportingAuthorizationError();
     }
     if (!/^tnt_[A-Za-z0-9_-]{16,80}$/.test(tenantId)) throw new Error("tenantId is invalid.");
-    if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("month must use YYYY-MM.");
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("month must use YYYY-MM.");
 
     const snapshot = await this.repository.get(tenantId, month);
     return {
