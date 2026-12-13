@@ -406,3 +406,11 @@ Implemented on the current PR #6 branch:
 - Payload cleanup remains disabled. The existing inline payload stays readable while the manifest is pending; this change prevents concurrent customer mutation from invalidating the archive snapshot.
 
 **Next:** complete the archive-aware read model and restore rehydration path, then enable source payload cleanup only after a verified destination can be served through the public API. No AWS resources or archive retrievals were created.
+
+
+### Archive-aware customer record projection — 2026-12-13
+
+- Customer record GET and list responses now expose only a safe `storageStatus` value (`HOT` or `ARCHIVE_PENDING`). Internal archive object references, digests, transition IDs, storage classes and lifecycle timestamps are stripped from both projections.
+- The inline source payload remains readable while the record is pending cleanup; writes/deletes remain blocked by the conditional DynamoDB mutation guards.
+- Added dedicated DynamoDB repository tests for GET and list projection behavior and documented the field in OpenAPI.
+- This is an interim compatibility layer, not yet a completed archived-read/restore implementation. The source cleanup guard remains active until restore rehydration and final manifest state transitions are implemented and verified.
