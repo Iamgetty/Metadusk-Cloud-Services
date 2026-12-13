@@ -35,6 +35,7 @@ test("provisions tenant metadata without creating client credentials", async () 
   assert.equal(tenant.tenantId, `tnt_${"a".repeat(32)}`);
   assert.equal(tenant.status, "PROVISIONING");
   assert.equal(tenant.version, 1);
+  assert.equal(tenant.monthlyRequestLimit, null);
   assert.equal(tenant.createdBy, admin.actorId);
   assert.equal("clientSecret" in tenant, false);
 });
@@ -73,5 +74,23 @@ test("validates explicitly configured storage quotas", async () => {
   assert.equal(tenant.storageLimitBytes, 1024);
   await assert.rejects(service.provision(admin, {
     displayName: "Invalid Quota", region: "eu-north-1", retentionDays: 365, storageLimitBytes: 0,
+  }));
+});
+
+
+test("provisions and validates an explicit monthly request quota", async () => {
+  const service = new TenantControlPlaneService(new MemoryTenantRepository(), fixedDate, () => "d".repeat(32));
+  const tenant = await service.provision(admin, {
+    displayName: "Request Quota Organisation",
+    region: "eu-north-1",
+    retentionDays: 365,
+    monthlyRequestLimit: 25000,
+  });
+  assert.equal(tenant.monthlyRequestLimit, 25000);
+  await assert.rejects(service.provision(admin, {
+    displayName: "Invalid Request Quota",
+    region: "eu-north-1",
+    retentionDays: 365,
+    monthlyRequestLimit: 0,
   }));
 });
