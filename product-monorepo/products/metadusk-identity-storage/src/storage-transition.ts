@@ -38,6 +38,7 @@ export interface StorageTransitionRepository {
     readonly recordId: string;
     readonly expectedVersion: number;
     readonly transitionId: string;
+    readonly destination: StorageArchiveDestination;
   }): Promise<LifecycleLease | null>;
   readSource(input: {
     readonly tenantId: string;
@@ -175,6 +176,7 @@ export async function executeStorageTransition(
     recordId: input.recordId,
     expectedVersion: input.expectedVersion,
     transitionId: input.transitionId,
+    destination: input.destination,
   });
   if (!lease) return { status: "BUSY" };
 
