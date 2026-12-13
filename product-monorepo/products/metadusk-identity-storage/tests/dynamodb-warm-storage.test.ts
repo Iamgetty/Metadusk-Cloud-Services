@@ -77,3 +77,68 @@ test("does not overwrite an existing warm payload from a different transition", 
 test("rejects using the same DynamoDB table for hot and warm tiers", () => {
   assert.throws(() => new DynamoDbWarmStorageMover({} as DynamoDBDocumentClient, "same", "same"));
 });
+
+test("rehydrates warm payload to hot with one verified transaction", async () => {
+  const digest = lifecycleRecordDigest(record);
+  const pointer = { ...hotItem, storageState: "WARM", warmTransitionId: transitionId, warmDigest: digest };
+  const warm = { ...hotItem, storageState: "WARM", warmTransitionId: transitionId, warmDigest: digest };
+  const commands: unknown[] = [];
+  const client = {
+    async send(command: unknown) {
+      commands.push(command);
+      if (command instanceof GetCommand) {
+        if (command.input.Key?.SK === "METADATA") return { Item: { status: "ACTIVE", version: 7 } };
+        if (command.input.TableName === "warm-table") return { Item: warm };
+        return { Item: pointer };
+      }
+      if (command instanceof TransactWriteCommand) return {};
+      throw new Error("Unexpected command");
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const mover = new DynamoDbWarmStorageMover(client, "hot-table", "warm-table");
+  assert.equal(await mover.rehydrateToHot({ tenantId, identityId, recordId, expectedVersion: 3 }), "REHYDRATED");
+  const transaction = commands.find((x) => x instanceof TransactWriteCommand) as TransactWriteCommand;
+  const items = transaction.input.TransactItems ?? [];
+  assert.equal(items.length, 3);
+  const hotUpdate = items.find((x) => "Update" in x && x.Update?.TableName === "hot-table");
+  assert.ok(hotUpdate && "Update" in hotUpdate);
+  assert.match(hotUpdate.Update?.UpdateExpression ?? "", /SET #data = :data/);
+  const warmDelete = items.find((x) => "Delete" in x && x.Delete?.TableName === "warm-table");
+  assert.ok(warmDelete && "Delete" in warmDelete);
+  assert.ok(items.some((x) => "ConditionCheck" in x));
+});
+
+test("rehydration fails closed on a warm payload digest mismatch", async () => {
+  const digest = lifecycleRecordDigest(record);
+  const pointer = { ...hotItem, storageState: "WARM", warmTransitionId: transitionId, warmDigest: digest };
+  const warm = { ...hotItem, storageState: "WARM", warmTransitionId: transitionId, warmDigest: digest, data: { displayName: "Tampered" } };
+  const commands: unknown[] = [];
+  const client = {
+    async send(command: unknown) {
+      commands.push(command);
+      if (command instanceof GetCommand) {
+        if (command.input.Key?.SK === "METADATA") return { Item: { status: "ACTIVE", version: 7 } };
+        if (command.input.TableName === "warm-table") return { Item: warm };
+        return { Item: pointer };
+      }
+      throw new Error("Unexpected command");
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const mover = new DynamoDbWarmStorageMover(client, "hot-table", "warm-table");
+  assert.equal(await mover.rehydrateToHot({ tenantId, identityId, recordId, expectedVersion: 3 }), "CONFLICT");
+  assert.equal(commands.some((x) => x instanceof TransactWriteCommand), false);
+});
+
+test("rehydration is idempotent when the record is already hot", async () => {
+  const client = {
+    async send(command: unknown) {
+      if (command instanceof GetCommand) {
+        if (command.input.Key?.SK === "METADATA") return { Item: { status: "ACTIVE", version: 7 } };
+        return { Item: { ...hotItem, storageState: "HOT" } };
+      }
+      throw new Error("Unexpected command");
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const mover = new DynamoDbWarmStorageMover(client, "hot-table", "warm-table");
+  assert.equal(await mover.rehydrateToHot({ tenantId, identityId, recordId, expectedVersion: 3 }), "ALREADY_HOT");
+});
