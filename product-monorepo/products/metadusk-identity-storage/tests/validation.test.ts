@@ -44,6 +44,12 @@ class MemoryRepository implements IdentityRecordRepository {
   async get(input: { tenantId: string; identityId: string; recordId: string }) {
     return this.records.get(this.key(input.tenantId, input.identityId, input.recordId)) ?? null;
   }
+  async list(input: { tenantId: string; identityId: string; limit: number; cursor?: string }) {
+    const items = [...this.records.values()]
+      .filter((record) => record.tenantId === input.tenantId && record.identityId === input.identityId)
+      .slice(0, input.limit);
+    return { items, nextCursor: null };
+  }
   async delete(input: { tenantId: string; identityId: string; recordId: string; expectedVersion: number }) {
     const key = this.key(input.tenantId, input.identityId, input.recordId);
     const current = this.records.get(key);
