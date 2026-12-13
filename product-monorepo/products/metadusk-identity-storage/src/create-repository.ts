@@ -189,6 +189,7 @@ export function createTenantControlPlaneService() {
 export function createInternalControlPlaneServer() {
   return createMisInternalControlPlaneServer({
     tenants: createTenantControlPlaneService(),
+    lifecyclePolicies: createLifecyclePolicyControlPlane(),
     verifyMcsToken: createMcsJwtVerifier(),
   });
 }
