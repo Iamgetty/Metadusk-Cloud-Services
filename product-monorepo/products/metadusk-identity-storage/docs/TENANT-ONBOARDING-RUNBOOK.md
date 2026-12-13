@@ -88,6 +88,10 @@ Use [Organisation Eligibility and Support Handoff](ORGANISATION-ELIGIBILITY-AND-
 
 A successful tenant provisioning response is not customer handoff acceptance. The MCS service owner must accept the complete handoff record, support/on-call route, customer contact channel, approved scopes, limits, policy approvals and operational conditions in the MCS system of record.
 
-## 10. Current limitations
+## 10. External MCS audit forwarding
+
+The MIS audit stream consumer and HTTPS sink adapter are documented in [MCS Audit Stream Forwarding](MCS-AUDIT-STREAM-FORWARDING.md). These are code components only. DynamoDB Streams, the encrypted failure destination, MCS endpoint and secret, alarms, replay procedure and operational owner are not provisioned. The existing internal-control-plane callback remains best-effort. Do not treat external audit delivery as production-ready until the stream and failure-recovery controls are deployed and qualified.
+
+## 11. Current limitations
 
 The code supplies the organisation review domain, transactional case/decision audit, tenant control-plane domain and separate MCS-authenticated HTTP listener. It does not supply MCS identity infrastructure, private networking, durable audit sink, customer support tooling, DII registration endpoints, production AWS IAM or billing. No production tenant should be onboarded until Programme 2 production controls are complete.
