@@ -6,6 +6,8 @@ import { createMisInternalControlPlaneServer } from "../src/internal-control-pla
 import { GetCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbLifecyclePolicyControlPlane } from "../src/lifecycle-policy-control-plane.js";
+import { UsageDeadLetterReplayService } from "../src/usage-outbox.js";
+import type { UsageReconciliationService } from "../src/usage-reconciliation.js";
 import {
   TenantControlPlaneService,
   TenantConflictError,
@@ -205,4 +207,73 @@ test("private MCS API submits lifecycle policy and enforces independent approval
   assert.equal(policy.approvalStatus, "APPROVED");
   assert.equal(policy.approvedBy, "mcs_policy_approver");
   assert.equal(commands.filter((command) => command instanceof TransactWriteCommand).length, 2);
+});
+
+
+test("private MCS control plane exposes scoped usage reconciliation and audited dead-letter replay", async (t) => {
+  const replayCalls: string[] = [];
+  const usageDeadLetters = new UsageDeadLetterReplayService({
+    async replayDeadLetter(tenant, eventId, actorId) {
+      replayCalls.push(`${tenant}:${eventId}:${actorId}`);
+      return true;
+    },
+  });
+  const reconciliationCalls: unknown[] = [];
+  const usageReconciliation = {
+    async reconcileTenant(context: { actorId: string; scopes: readonly string[] }, tenant: string, month: string, apply = false) {
+      if (!context.scopes.includes("mcs.mis.usage.reconcile")) throw new Error("MCS usage reconciliation scope is required.");
+      reconciliationCalls.push({ actorId: context.actorId, tenant, month, apply });
+      return { tenantId: tenant, month, eventCount: 3, recordedCount: 2, drift: 1, applied: apply };
+    },
+  } as unknown as UsageReconciliationService;
+  const server = createMisInternalControlPlaneServer({
+    tenants: new TenantControlPlaneService(new MemoryTenantRepository()),
+    verifyMcsToken: async (token) => ({
+      sub: token === "mcs-usage-unauthorized" ? "mcs_viewer" : "mcs_usage_operator",
+      scope: token === "mcs-usage-unauthorized"
+        ? "mcs.mis.tenants.read"
+        : "mcs.mis.usage.reconcile mcs.mis.usage.deadletter.replay",
+    }),
+    usageDeadLetters,
+    usageReconciliation,
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address() as AddressInfo;
+  const base = `http://127.0.0.1:${address.port}/internal/v1/tenants/${tenantId}`;
+
+  const replay = await fetch(`${base}/usage-events/event_usage_0001/replay`, {
+    method: "POST", headers: { authorization: "Bearer mcs-usage-operator" },
+  });
+  assert.equal(replay.status, 202);
+  assert.deepEqual(await replay.json(), { replayed: true });
+  assert.deepEqual(replayCalls, [`${tenantId}:event_usage_0001:mcs_usage_operator`]);
+
+  const preview = await fetch(`${base}/usage/reconcile`, {
+    method: "POST",
+    headers: { authorization: "Bearer mcs-usage-operator", "content-type": "application/json" },
+    body: JSON.stringify({ month: "2026-12" }),
+  });
+  assert.equal(preview.status, 200);
+  assert.equal((await preview.json() as { applied: boolean }).applied, false);
+
+  const apply = await fetch(`${base}/usage/reconcile`, {
+    method: "POST",
+    headers: { authorization: "Bearer mcs-usage-operator", "content-type": "application/json" },
+    body: JSON.stringify({ month: "2026-12", apply: true }),
+  });
+  assert.equal(apply.status, 200);
+  assert.equal((await apply.json() as { applied: boolean }).applied, true);
+  assert.deepEqual(reconciliationCalls, [
+    { actorId: "mcs_usage_operator", tenant: tenantId, month: "2026-12", apply: false },
+    { actorId: "mcs_usage_operator", tenant: tenantId, month: "2026-12", apply: true },
+  ]);
+
+  const forbidden = await fetch(`${base}/usage/reconcile`, {
+    method: "POST",
+    headers: { authorization: "Bearer mcs-usage-unauthorized", "content-type": "application/json" },
+    body: JSON.stringify({ month: "2026-12", apply: true }),
+  });
+  assert.equal(forbidden.status, 403);
 });
