@@ -37,7 +37,7 @@ function writeJson(response: ServerResponse, status: number, body: unknown): voi
 
 function requestId(request: IncomingMessage): string {
   const supplied = request.headers["x-request-id"];
-  return typeof supplied === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(supplied)
+  return typeof supplied === "string" && /^[A-Za-z0-9_-]{12,80}$/.test(supplied)
     ? supplied
     : randomUUID();
 }
