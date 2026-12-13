@@ -40,7 +40,7 @@ test("HTTP API authenticates and creates tenant-scoped records", async (t) => {
     service: new IdentityRecordService(new TestRepository()),
     verifyToken: async (token) => {
       if (token !== "valid") throw new Error("bad token");
-      return { sub: "client_app_01", tenant_id: "tenant_0001", scope: "mis.records.read mis.records.write" };
+      return { sub: "client_app_01", tenant_id: "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", scope: "mis.records.read mis.records.write" };
     },
     usage: { async recordSuccessfulOperation(event) { metered.push(event.operation); } },
   });
@@ -60,7 +60,7 @@ test("HTTP API authenticates and creates tenant-scoped records", async (t) => {
   });
   assert.equal(created.status, 201);
   const record = await created.json() as IdentityRecord;
-  assert.equal(record.tenantId, "tenant_0001");
+  assert.equal(record.tenantId, "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
   assert.equal(created.headers.get("location")?.endsWith(record.recordId), true);
 
   const listed = await fetch(`${base}/v1/identities/identity_0001/records?limit=10`, {
