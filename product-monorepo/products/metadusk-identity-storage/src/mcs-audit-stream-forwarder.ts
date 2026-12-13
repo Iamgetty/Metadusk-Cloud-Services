@@ -90,6 +90,19 @@ export function projectMcsAuditRecord(record: MisDynamoStreamRecord): McsAuditDe
   const storageLimitBytes = nullableNumberValue(image, "storageLimitBytes");
   const monthlyRequestLimit = nullableNumberValue(image, "monthlyRequestLimit");
   const version = numberValue(image, "version") ?? numberValue(image, "policyVersion");
+  const action = stringValue(image, "action") ?? (entityType === "MIS_USAGE_RECONCILIATION" ? "USAGE_RECONCILIATION_APPLIED" : undefined);
+  const actorId = stringValue(image, "actorId") ?? stringValue(image, "appliedBy");
+  const occurredAt = stringValue(image, "occurredAt") ?? stringValue(image, "appliedAt");
+  const tenantId = stringValue(image, "tenantId");
+  const reviewCaseId = stringValue(image, "reviewCaseId");
+  const status = stringValue(image, "status");
+  const region = stringValue(image, "region");
+  const retentionDays = numberValue(image, "retentionDays");
+  const month = stringValue(image, "month");
+  const previousCount = numberValue(image, "previousCount");
+  const reconciledCount = numberValue(image, "reconciledCount");
+  const drift = numberValue(image, "drift");
+
   return {
     eventId: record.eventID,
     source: "metadusk-identity-storage",
@@ -98,23 +111,20 @@ export function projectMcsAuditRecord(record: MisDynamoStreamRecord): McsAuditDe
     partitionKey,
     sortKey,
     ...(version !== undefined ? { version } : {}),
-    ...(stringValue(image, "action") ? { action: stringValue(image, "action") } :
-      entityType === "MIS_USAGE_RECONCILIATION" ? { action: "USAGE_RECONCILIATION_APPLIED" } : {}),
-    ...(stringValue(image, "actorId") ? { actorId: stringValue(image, "actorId") } :
-      stringValue(image, "appliedBy") ? { actorId: stringValue(image, "appliedBy") } : {}),
-    ...(stringValue(image, "occurredAt") ? { occurredAt: stringValue(image, "occurredAt") } :
-      stringValue(image, "appliedAt") ? { occurredAt: stringValue(image, "appliedAt") } : {}),
-    ...(stringValue(image, "tenantId") ? { tenantId: stringValue(image, "tenantId") } : {}),
-    ...(stringValue(image, "reviewCaseId") ? { reviewCaseId: stringValue(image, "reviewCaseId") } : {}),
-    ...(stringValue(image, "status") ? { status: stringValue(image, "status") } : {}),
-    ...(stringValue(image, "region") ? { region: stringValue(image, "region") } : {}),
-    ...(numberValue(image, "retentionDays") !== undefined ? { retentionDays: numberValue(image, "retentionDays") } : {}),
+    ...(action !== undefined ? { action } : {}),
+    ...(actorId !== undefined ? { actorId } : {}),
+    ...(occurredAt !== undefined ? { occurredAt } : {}),
+    ...(tenantId !== undefined ? { tenantId } : {}),
+    ...(reviewCaseId !== undefined ? { reviewCaseId } : {}),
+    ...(status !== undefined ? { status } : {}),
+    ...(region !== undefined ? { region } : {}),
+    ...(retentionDays !== undefined ? { retentionDays } : {}),
     ...(storageLimitBytes !== undefined ? { storageLimitBytes } : {}),
     ...(monthlyRequestLimit !== undefined ? { monthlyRequestLimit } : {}),
-    ...(stringValue(image, "month") ? { month: stringValue(image, "month") } : {}),
-    ...(numberValue(image, "previousCount") !== undefined ? { previousCount: numberValue(image, "previousCount") } : {}),
-    ...(numberValue(image, "reconciledCount") !== undefined ? { reconciledCount: numberValue(image, "reconciledCount") } : {}),
-    ...(numberValue(image, "drift") !== undefined ? { drift: numberValue(image, "drift") } : {}),
+    ...(month !== undefined ? { month } : {}),
+    ...(previousCount !== undefined ? { previousCount } : {}),
+    ...(reconciledCount !== undefined ? { reconciledCount } : {}),
+    ...(drift !== undefined ? { drift } : {}),
   };
 }
 
