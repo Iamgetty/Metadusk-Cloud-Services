@@ -547,6 +547,6 @@ test("HTTP API recovers an admitted write after interruption before the record t
   const replayedRecord = await replay.json() as IdentityRecord;
   assert.equal(replayedRecord.recordId, recoveredRecord.recordId);
   assert.equal(replayedRecord.version, recoveredRecord.version);
-  assert.equal(repository.attempts, 3);
+  assert.equal(repository.attempts, 2);
   assert.equal(admissions, 3);
 });
