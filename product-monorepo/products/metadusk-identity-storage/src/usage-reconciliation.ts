@@ -18,6 +18,10 @@ export interface UsageReconciliationResult {
   readonly eventCount: number;
   readonly recordedCount: number;
   readonly drift: number;
+  /** True when the durable event count and monthly aggregate disagree. */
+  readonly driftDetected: boolean;
+  /** Operator-facing state; no external notification is implied. */
+  readonly status: "IN_SYNC" | "DRIFT_DETECTED";
   readonly applied: boolean;
 }
 
@@ -58,6 +62,9 @@ export class DynamoDbUsageReconciliationRepository {
         ...(cursor ? { ExclusiveStartKey: cursor } : {}),
       }));
       eventCount += (page.Items ?? []).length;
+      if (!Number.isSafeInteger(eventCount) || eventCount < 0) {
+        throw new Error("Usage event count exceeds the supported integer range.");
+      }
       cursor = page.LastEvaluatedKey as Record<string, unknown> | undefined;
     } while (cursor);
 
@@ -66,10 +73,14 @@ export class DynamoDbUsageReconciliationRepository {
       Key: { PK: `TENANT#${tenantId}`, SK: `USAGE#${month}` },
       ConsistentRead: true,
     }));
+    const recordedValue = monthly.Item?.successfulRequests ?? 0;
+    if (typeof recordedValue !== "number" || !Number.isSafeInteger(recordedValue) || recordedValue < 0) {
+      throw new Error("Monthly usage counter is invalid; reconciliation stopped.");
+    }
     return {
       tenantVersion: Number(metadata.Item.version),
       eventCount,
-      recordedCount: Number(monthly.Item?.successfulRequests ?? 0),
+      recordedCount: recordedValue,
     };
   }
 
@@ -156,12 +167,15 @@ export class UsageReconciliationService {
         eventCount: inspected.eventCount,
       });
     }
+    const driftDetected = drift !== 0;
     return {
       tenantId, month,
       eventCount: inspected.eventCount,
       recordedCount: inspected.recordedCount,
       drift,
-      applied: apply && drift !== 0,
+      driftDetected,
+      status: driftDetected ? "DRIFT_DETECTED" : "IN_SYNC",
+      applied: apply && driftDetected,
     };
   }
 }
