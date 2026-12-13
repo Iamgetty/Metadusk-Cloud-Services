@@ -46,9 +46,12 @@ export interface StorageTransitionRepository {
     readonly digest: string;
   }): Promise<{ readonly destinationRef: string }>;
   readDestination(input: {
+    readonly tenantId: string;
+    readonly identityId: string;
+    readonly recordId: string;
     readonly transitionId: string;
     readonly destination: string;
-  }): Promise<{ readonly record: LifecycleRecord; readonly digest: string } | null>;
+  }): Promise<{ readonly record?: LifecycleRecord; readonly digest: string } | null>;
   markSourceTransitioned(input: {
     readonly transitionId: string;
     readonly leaseId: string;
@@ -205,11 +208,14 @@ export async function executeStorageTransition(
     }
 
     const destination = await repository.readDestination({
+      tenantId: input.tenantId,
+      identityId: input.identityId,
+      recordId: input.recordId,
       transitionId: input.transitionId,
       destination: input.destination,
     });
     if (!destination || destination.digest !== digest ||
-        lifecycleRecordDigest(destination.record) !== digest) {
+        (destination.record !== undefined && lifecycleRecordDigest(destination.record) !== digest)) {
       throw new Error("Destination verification failed; source payload was retained.");
     }
     await progress?.destinationVerified({ digest, destinationRef });
