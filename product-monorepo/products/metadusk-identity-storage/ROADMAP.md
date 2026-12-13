@@ -31,7 +31,7 @@ The following is present on the current MIS implementation branch and has automa
 - Suspended-tenant storage reconciliation primitive with dry-run/apply, MCS-verified identity inventory, Query-only traversal and conditional aggregate replacement.
 - Node container, non-root runtime, CI typecheck/build/test workflow and client/operations documentation.
 
-**Latest recorded verification:** CI run #40 passed on commit `c9a87cb4cad9c0c7107e5064e503a1b9c8ebac5a` (type-check, production build and full test suite). This is branch CI evidence, not production qualification.
+**Latest recorded verification at roadmap creation:** CI run #40 passed on commit `c9a87cb4cad9c0c7107e5064e503a1b9c8ebac5a`. Subsequent focused tenant-isolation/authentication tests passed in CI run #45; CI run #46 is validating the added storage-quota update-growth tests. CI evidence is branch-level only, not production qualification.
 
 **PR sequence:** [PR #5 — canonical product workspace](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/5) is open against `main`; [PR #6 — core implementation](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/6) is open and stacked on PR #5. Neither is merged. Keep this dependency order; do not merge or deploy without explicit approval.
 
@@ -57,8 +57,10 @@ The following is present on the current MIS implementation branch and has automa
 - [x] Verify JWT signature, issuer, audience and permitted algorithm using remote JWKS.
 - [x] Derive tenant from verified claims; enforce scopes and optimistic concurrency.
 - [x] Add API integration and authentication tests.
-- [ ] Add comprehensive cross-tenant isolation matrix (tenant A cannot read, list, update or delete tenant B records).
+- [x] Add service-level isolation tests proving tenant ownership is derived from authenticated context, cross-tenant records are hidden, list results are filtered, and read/write scopes are separate.
+- [ ] Extend the isolation matrix to include update/delete attempts against foreign-tenant identifiers through the HTTP API.
 - [ ] Validate DynamoDB transaction/expression behavior against an isolated AWS test environment after approval; unit fakes alone are not AWS integration proof.
+- [x] Align JWT tenant claim validation with the control-plane-generated `tnt_` tenant ID namespace. This fixed a mismatch that would otherwise have caused every real API usage event to fail usage-ledger validation; also aligned accepted request-ID lengths with metering idempotency-key validation.
 - [ ] Review key rotation, JWKS cache/refresh behavior, token expiry/clock skew, request correlation and distributed throttling.
 - [ ] Validate OpenAPI contract against actual server behavior, including error responses and pagination.
 
@@ -152,7 +154,7 @@ The following is present on the current MIS implementation branch and has automa
 
 Work in this order; avoid jumping ahead to billing or launch:
 
-1. Finish a focused review of PR #6's latest implementation and resolve any code/test defects. Keep PR #5 → PR #6 dependency intact.
+1. Continue the focused review of PR #6; tenant namespace mismatch is fixed and service-level isolation tests pass. Keep PR #5 → PR #6 dependency intact.
 2. Expand cross-tenant and DynamoDB transaction tests, including update growth/shrink, quota rejection, delete accounting and stale-version races.
 3. Design and implement durable usage delivery (transactional outbox or equivalent) before hard monthly request quotas.
 4. Implement atomic request quota admission and usage reconciliation.
