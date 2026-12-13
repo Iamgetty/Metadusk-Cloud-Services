@@ -56,3 +56,9 @@ test("returns null for missing, mismatched or malformed archive manifest", async
   assert.equal(await repositoryFor({ ...manifest, storageClass: "STANDARD" }).repository.get(input), null);
   assert.equal(await repositoryFor({ ...manifest, state: "ACTIVE" }).repository.get(input), null);
 });
+
+
+test("does not expose an archive manifest while source cleanup is pending", async () => {
+  const h = repositoryFor({ ...manifest, state: "ARCHIVE_PENDING_CLEANUP" });
+  assert.equal(await h.repository.get(input), null);
+});
