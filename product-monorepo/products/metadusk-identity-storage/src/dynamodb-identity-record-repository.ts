@@ -105,10 +105,11 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
   }
 
   async put(command: PutRecordCommand): Promise<void> {
+    const { storageStatus: _storageStatus, ...recordFields } = command.record;
     const item = {
       PK: partitionKey(command.tenantId, command.identityId),
       SK: sortKey(command.record.recordId),
-      ...command.record,
+      ...recordFields,
       entityType: "IDENTITY_RECORD",
     };
     const metadata = await this.client.send(new GetCommand({
