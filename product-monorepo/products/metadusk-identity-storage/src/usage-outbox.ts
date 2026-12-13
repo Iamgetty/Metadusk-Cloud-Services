@@ -10,6 +10,8 @@ export interface PendingUsageEvent extends UsageEvent {
   readonly attempts?: number;
   readonly leaseId?: string;
   readonly leaseUntil?: string;
+  readonly nextAttemptAt?: string;
+  readonly deliveredAt?: string;
 }
 
 export interface UsageOutboxRepository {
@@ -74,8 +76,8 @@ export class DynamoDbUsageOutboxRepository implements UsageOutboxRepository {
       const result = await this.client.send(new UpdateCommand({
         TableName: this.tableName,
         Key: { PK: `TENANT#${tenantId}`, SK: `USAGE_EVENT#${eventId}` },
-        UpdateExpression: "SET #deliveryStatus = :processing, leaseId = :leaseId, leaseUntil = :leaseUntil, updatedAt = :now ADD attempts :one",
-        ConditionExpression: "attribute_exists(PK) AND (#deliveryStatus = :pending OR (#deliveryStatus = :processing AND leaseUntil <= :now))",
+        UpdateExpression: "SET #deliveryStatus = :processing, leaseId = :leaseId, leaseUntil = :leaseUntil, updatedAt = :now ADD attempts :one REMOVE nextAttemptAt",
+        ConditionExpression: "attribute_exists(PK) AND ((#deliveryStatus = :pending AND (attribute_not_exists(nextAttemptAt) OR nextAttemptAt <= :now)) OR (#deliveryStatus = :processing AND leaseUntil <= :now))",
         ExpressionAttributeNames: { "#deliveryStatus": "deliveryStatus" },
         ExpressionAttributeValues: {
           ":processing": "PROCESSING", ":pending": "PENDING", ":leaseId": leaseId,
