@@ -159,9 +159,8 @@ export class OrganisationReviewService {
     boundedText(decisionNote, "decisionNote", 1000);
     const current = await this.repository.get(reviewCaseId);
     if (!current) throw new OrganisationReviewNotFoundError();
-    if (current.version !== expectedVersion || current.status !== "IN_REVIEW" || current.createdBy === context.actorId) {
-      throw new OrganisationReviewConflictError();
-    }
+    if (current.version !== expectedVersion || current.status !== "IN_REVIEW") throw new OrganisationReviewConflictError();
+    if (current.createdBy === context.actorId) throw new OrganisationReviewAuthorizationError();
     if (decision === "APPROVED") {
       if (!configuration) throw new Error("Approved service configuration is required.");
       validateConfiguration(configuration);
