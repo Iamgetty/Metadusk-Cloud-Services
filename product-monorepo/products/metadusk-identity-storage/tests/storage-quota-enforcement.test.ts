@@ -186,3 +186,89 @@ test("record deletion releases the exact stored payload bytes in its transaction
   assert.ok(Number(storageUpdate.Update?.ExpressionAttributeValues?.[":delta"]) < 0);
   assert.ok(Number(storageUpdate.Update?.ExpressionAttributeValues?.[":minimum"]) > 0);
 });
+
+
+test("record update growth reserves the positive storage delta in the same transaction", async () => {
+  const tenantId = "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const current: IdentityRecord = {
+    tenantId, identityId: "identity_0001", recordId: "record_0005",
+    recordType: "CONTACT_PROFILE", schemaVersion: 1, version: 4,
+    data: { displayName: "A" },
+    createdAt: "2026-12-13T00:00:00.000Z", updatedAt: "2026-12-13T00:00:00.000Z",
+  };
+  const sent: unknown[] = [];
+  const fakeClient = {
+    async send(command: unknown) {
+      sent.push(command);
+      if (command instanceof GetCommand) {
+        if (command.input.Key?.SK === "METADATA") {
+          return { Item: { status: "ACTIVE", version: 6, storageLimitBytes: 1024 } };
+        }
+        return { Item: {
+          PK: `TENANT#${tenantId}#IDENTITY#identity_0001`,
+          SK: "RECORD#record_0005", entityType: "IDENTITY_RECORD", ...current,
+        } };
+      }
+      if (command instanceof TransactWriteCommand) return {};
+      throw new Error("Unexpected DynamoDB command");
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const repository = new DynamoDbIdentityRecordRepository(fakeClient, "mis-identity-records");
+  const updated: IdentityRecord = {
+    ...current, version: 5, data: { displayName: "A much longer display name" },
+    updatedAt: "2026-12-13T00:01:00.000Z",
+  };
+
+  await repository.put({ tenantId, identityId: current.identityId, record: updated, expectedVersion: 4 });
+
+  const transaction = sent.find((command) => command instanceof TransactWriteCommand) as TransactWriteCommand;
+  const storageUpdate = transaction.input.TransactItems?.find((item) => "Update" in item && item.Update?.Key?.SK === "USAGE#STORAGE");
+  assert.ok(storageUpdate && "Update" in storageUpdate);
+  assert.ok(Number(storageUpdate.Update?.ExpressionAttributeValues?.[":delta"]) > 0);
+  assert.match(storageUpdate.Update?.ConditionExpression ?? "", /:remaining/);
+});
+
+test("record update growth reports quota rejection without changing the record", async () => {
+  const tenantId = "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const current: IdentityRecord = {
+    tenantId, identityId: "identity_0001", recordId: "record_0006",
+    recordType: "CONTACT_PROFILE", schemaVersion: 1, version: 2,
+    data: { displayName: "A" },
+    createdAt: "2026-12-13T00:00:00.000Z", updatedAt: "2026-12-13T00:00:00.000Z",
+  };
+  let usageRead = false;
+  const fakeClient = {
+    async send(command: unknown) {
+      if (command instanceof GetCommand) {
+        if (command.input.Key?.SK === "METADATA") {
+          return { Item: { status: "ACTIVE", version: 3, storageLimitBytes: 10 } };
+        }
+        if (command.input.Key?.SK === "USAGE#STORAGE") {
+          usageRead = true;
+          return { Item: { storageBytes: 10 } };
+        }
+        return { Item: {
+          PK: `TENANT#${tenantId}#IDENTITY#identity_0001`,
+          SK: "RECORD#record_0006", entityType: "IDENTITY_RECORD", ...current,
+        } };
+      }
+      if (command instanceof TransactWriteCommand) {
+        const error = new Error("Transaction cancelled");
+        error.name = "TransactionCanceledException";
+        throw error;
+      }
+      throw new Error("Unexpected DynamoDB command");
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const repository = new DynamoDbIdentityRecordRepository(fakeClient, "mis-identity-records");
+  const updated: IdentityRecord = {
+    ...current, version: 3, data: { displayName: "A payload that grows beyond the configured limit" },
+    updatedAt: "2026-12-13T00:01:00.000Z",
+  };
+
+  await assert.rejects(
+    repository.put({ tenantId, identityId: current.identityId, record: updated, expectedVersion: 2 }),
+    StorageQuotaExceededError,
+  );
+  assert.equal(usageRead, true);
+});
