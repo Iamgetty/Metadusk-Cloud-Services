@@ -111,9 +111,10 @@ test("fails closed when MCS policy metadata is absent or unverified", async () =
 });
 
 test("rejects activity metadata that crosses tenant or identity boundaries", async () => {
-  const fake = fakeClient();
+  const calls: Array<Record<string, unknown>> = [];
   const client = {
     async send(command: { input: Record<string, unknown> }) {
+      calls.push(command.input);
       const values = command.input.ExpressionAttributeValues as Record<string, unknown>;
       if (values[":prefix"] === "ACTIVITY#RECORD#") {
         return {
@@ -143,5 +144,5 @@ test("rejects activity metadata that crosses tenant or identity boundaries", asy
     identityIds: [identityId],
     identityInventoryVerified: true,
   }), /outside the verified tenant identity/);
-  assert.ok(fake.calls.length === 0);
+  assert.ok(calls.length > 0);
 });
