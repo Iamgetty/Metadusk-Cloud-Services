@@ -1,4 +1,5 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { S3Client } from "@aws-sdk/client-s3";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbIdentityRecordRepository } from "./dynamodb-identity-record-repository.js";
 import { DynamoDbTenantMetadataRepository } from "./tenant-control-plane.js";
@@ -11,6 +12,7 @@ import { DynamoDbLifecyclePolicyControlPlane } from "./lifecycle-policy-control-
 import { DynamoDbStorageRestoreLedger } from "./storage-restore-ledger.js";
 import { DynamoDbArchiveManifestRepository } from "./storage-archive-manifest.js";
 import { StorageRestoreService } from "./storage-restore-service.js";
+import { S3GlacierArchiveObjectStore } from "./s3-glacier-archive-store.js";
 import { DynamoDbStorageLifecycleInventory, type LifecyclePolicyMetadataResolver } from "./storage-lifecycle-inventory.js";
 import { DynamoDbTenantLifecycleStatusReader, StorageActivityBackfillService } from "./storage-activity-backfill.js";
 
@@ -104,4 +106,15 @@ export function createStorageRestoreService() {
     new DynamoDbArchiveManifestRepository(client, tableName),
     new DynamoDbStorageRestoreLedger(client, tableName),
   );
+}
+
+/** Creates the S3 Glacier adapter from existing bucket/KMS configuration; provisions nothing. */
+export function createS3GlacierArchiveObjectStore() {
+  const bucket = process.env.MIS_ARCHIVE_BUCKET;
+  const kmsKeyId = process.env.MIS_ARCHIVE_KMS_KEY_ID;
+  if (!bucket || !kmsKeyId) {
+    throw new Error("MIS_ARCHIVE_BUCKET and MIS_ARCHIVE_KMS_KEY_ID are required for archive operations.");
+  }
+  const region = process.env.AWS_REGION ?? "eu-north-1";
+  return new S3GlacierArchiveObjectStore(new S3Client({ region }), bucket, kmsKeyId);
 }
