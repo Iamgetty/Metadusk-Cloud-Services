@@ -105,3 +105,14 @@ No scheduler, sink, queue, Lambda, production worker or AWS resource is created 
 - Audit events are structured JSON on stdout; production log collection must forward and retain them with access controls and retention.
 - Retrieval cost estimation/disclosure, production worker scheduling, real AWS integration, security review and disaster-recovery qualification remain outstanding. Restore expiry ledger cleanup is implemented but requires an MCS scheduler and trusted inventory.
 - CI runs a DynamoDB Local integration suite for hot CRUD, metering, distributed rate limiting, monthly usage reconciliation, warm movement, read-through and rehydration. It is not proof of real AWS service configuration or production readiness.
+
+
+## Write-request idempotency
+
+For record create, update and delete requests, send a stable `x-request-id` header (12–80 URL-safe characters) and reuse it only when retrying the exact same request. MIS fingerprints the method, path, `If-Match` precondition and canonical JSON body. The idempotency result marker is committed atomically with the record mutation and storage-byte accounting.
+
+- Same tenant, request ID, operation and fingerprint: MIS returns the committed resource/version result, or repeats the successful `204` delete response without applying the mutation again.
+- Same tenant and request ID with a different operation or fingerprint: MIS returns `409 idempotency_conflict`.
+- If the resource has since advanced beyond the version recorded for the original write, MIS returns `409 idempotency_result_unavailable`; it does not return a newer resource as if it were the original response.
+
+The durable marker stores resource and version references only, not a duplicate identity payload. Exact historical response replay after later record changes remains subject to a separate privacy, retention and version-history decision. Keep request IDs unique per tenant and do not treat them as authentication credentials.

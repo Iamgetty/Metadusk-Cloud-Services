@@ -116,6 +116,14 @@ test("HTTP API authenticates and creates tenant-scoped records", async (t) => {
   assert.equal(replayedRecord.recordId, record.recordId);
   assert.deepEqual(replayedRecord.data, record.data);
 
+  const mismatchedReplay = await fetch(`${base}/v1/identities/identity_0001/records`, {
+    method: "POST",
+    headers: { authorization: "Bearer valid", "content-type": "application/json", "x-request-id": "req_create_000001" },
+    body: JSON.stringify({ recordType: "CONTACT_PROFILE", schemaVersion: 1, data: { displayName: "Different payload" } }),
+  });
+  assert.equal(mismatchedReplay.status, 409);
+  assert.equal((await mismatchedReplay.json() as { error: string }).error, "idempotency_conflict");
+
   const listed = await fetch(`${base}/v1/identities/identity_0001/records?limit=10`, {
     headers: { authorization: "Bearer valid", "x-request-id": "req_list_0000001" },
   });
@@ -130,22 +138,30 @@ test("HTTP API authenticates and creates tenant-scoped records", async (t) => {
   });
   assert.equal(fetched.status, 200);
 
-  const updated = await fetch(`${base}/v1/identities/identity_0001/records/${record.recordId}`, {
+  const updateRequest = {
     method: "PUT",
     headers: {
-      authorization: "Bearer valid",
-      "content-type": "application/json",
-      "if-match": "\"1\"",
+      authorization: "Bearer valid", "content-type": "application/json",
+      "if-match": "\"1\"", "x-request-id": "req_update_replay_0001",
     },
     body: JSON.stringify({ recordType: "CONTACT_PROFILE", schemaVersion: 1, data: { displayName: "Updated" } }),
-  });
+  };
+  const updated = await fetch(`${base}/v1/identities/identity_0001/records/${record.recordId}`, updateRequest);
   assert.equal(updated.status, 200);
+  const updatedRecord = await updated.json() as IdentityRecord;
+  assert.equal(updatedRecord.version, 2);
+  const updateRetry = await fetch(`${base}/v1/identities/identity_0001/records/${record.recordId}`, updateRequest);
+  assert.equal(updateRetry.status, 200);
+  assert.deepEqual(await updateRetry.json(), updatedRecord);
 
-  const deleted = await fetch(`${base}/v1/identities/identity_0001/records/${record.recordId}`, {
+  const deleteRequest = {
     method: "DELETE",
-    headers: { authorization: "Bearer valid", "if-match": "\"2\"" },
-  });
+    headers: { authorization: "Bearer valid", "if-match": "\"2\"", "x-request-id": "req_delete_replay_0001" },
+  };
+  const deleted = await fetch(`${base}/v1/identities/identity_0001/records/${record.recordId}`, deleteRequest);
   assert.equal(deleted.status, 204);
+  const deleteRetry = await fetch(`${base}/v1/identities/identity_0001/records/${record.recordId}`, deleteRequest);
+  assert.equal(deleteRetry.status, 204);
   assert.deepEqual(metered, ["record.create", "record.list", "record.read", "record.update", "record.delete"]);
 });
 
