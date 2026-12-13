@@ -9,8 +9,8 @@ MIS is a managed, multi-tenant store for approved identity-related records and m
 
 1. MCS reviews the organisation, permitted data, region, retention and quotas.
 2. MCS provisions a tenant in PROVISIONING; a different authorised operator approves activation.
-3. DII (or another approved issuer) registers the server-side application and issues/rotates credentials. MIS does not issue credentials.
-4. The client obtains a short-lived machine-to-machine token. MIS validates the token and resolves tenant identity from verified claims.
+3. MIVC DII registers the identity/application relationship, binds the application to the approved MIS tenant and defines allowed scopes. MAS or an approved customer OIDC issuer owns authentication credentials and token issuance, subject to the approved DII/MAS integration contract.
+4. The client obtains a short-lived machine-to-machine token from the approved issuer. MIS validates the token and resolves tenant identity from verified claims.
 5. The client creates, reads, updates and requests deletion of approved metadata records through the API.
 
 See [Tenant Onboarding Runbook](TENANT-ONBOARDING-RUNBOOK.md) and [DII Machine Identity Integration Contract](DII-MACHINE-IDENTITY-INTEGRATION.md).
@@ -58,8 +58,8 @@ Only approved identity-related records and metadata. MIS is not a credential vau
 
 ## Client responsibilities
 
-Clients remain responsible for lawful collection and use, required notices/consent, application security, safeguarding DII-issued credentials, selecting permitted record types and requesting retention/deletion actions.
+Clients remain responsible for lawful collection and use, required notices/consent, application security, safeguarding MAS/approved-issuer credentials, selecting permitted record types and requesting retention/deletion actions.
 
 ## Current limitations
 
-The open PR #6 branch contains the customer API, JWT/JWKS verification, hot DynamoDB adapter, MCS tenant control-plane server, two-person tenant activation, metering/outbox primitives, warm/cold tier adapters, archive-aware GET/list and safe rehydration logic. DII registration endpoints, production hosting, SDKs, usage sink/scheduler, restore-expiry cleanup, retrieval-cost disclosure, billing, support tooling and security/operational qualification remain incomplete. The reported hot table has not been independently verified. MIS is not production-ready or commercially available.
+The open PR #6 branch contains the customer API, JWT/JWKS verification, hot DynamoDB adapter, MCS tenant control-plane server, two-person tenant activation, metering/outbox primitives, warm/cold tier adapters, archive-aware GET/list and safe rehydration logic. DII/MAS cross-division issuer integration, production hosting, SDKs, usage sink/scheduler, restore-expiry cleanup, retrieval-cost disclosure, billing, support tooling and security/operational qualification remain incomplete. The reported hot table has not been independently verified. MIS is not production-ready or commercially available.
