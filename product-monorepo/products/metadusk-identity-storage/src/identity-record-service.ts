@@ -7,6 +7,7 @@ import type {
   IdentityRecordRepository,
 } from "./types.js";
 import { assertOpaqueId, validateCreateRecordInput } from "./validation.js";
+import type { RecordActivityTracker } from "./record-activity.js";
 
 export class RecordNotFoundError extends Error {
   constructor() {
@@ -41,6 +42,7 @@ export class IdentityRecordService {
     private readonly repository: IdentityRecordRepository,
     private readonly now: () => Date = () => new Date(),
     private readonly newId: () => string = randomUUID,
+    private readonly activityTracker?: RecordActivityTracker,
   ) {}
 
   async create(
@@ -67,6 +69,7 @@ export class IdentityRecordService {
       createdAt: timestamp,
       updatedAt: timestamp,
     };
+    await this.recordActivity(tenantId, identityId, record.recordId);
     await this.repository.put({ tenantId, identityId, record });
     return record;
   }
@@ -84,6 +87,7 @@ export class IdentityRecordService {
     assertOpaqueId(recordId, "recordId");
     const record = await this.repository.get({ tenantId, identityId, recordId });
     if (!record || record.tenantId !== tenantId) throw new RecordNotFoundError();
+    await this.recordActivity(tenantId, identityId, recordId);
     return record;
   }
 
@@ -107,10 +111,9 @@ export class IdentityRecordService {
       limit,
       ...(cursor === undefined ? {} : { cursor }),
     });
-    return {
-      items: page.items.filter((record) => record.tenantId === tenantId && record.identityId === identityId),
-      nextCursor: page.nextCursor,
-    };
+    const items = page.items.filter((record) => record.tenantId === tenantId && record.identityId === identityId);
+    await Promise.all(items.map((record) => this.recordActivity(tenantId, identityId, record.recordId)));
+    return { items, nextCursor: page.nextCursor };
   }
 
   async update(
@@ -142,6 +145,7 @@ export class IdentityRecordService {
       version: current.version + 1,
       updatedAt: this.now().toISOString(),
     };
+    await this.recordActivity(tenantId, identityId, recordId);
     await this.repository.put({
       tenantId,
       identityId,
@@ -171,4 +175,23 @@ export class IdentityRecordService {
     if (current.version !== expectedVersion) throw new VersionConflictError();
     await this.repository.delete({ tenantId, identityId, recordId, expectedVersion });
   }
+  private async recordActivity(tenantId: string, identityId: string, recordId: string): Promise<void> {
+    if (!this.activityTracker) return;
+    await this.activityTracker.recordActivity({
+      tenantId,
+      identityId,
+      recordId,
+      occurredAt: this.now().toISOString(),
+    });
+  }
 }
+
+  private async recordActivity(tenantId: string, identityId: string, recordId: string): Promise<void> {
+    if (!this.activityTracker) return;
+    await this.activityTracker.recordActivity({
+      tenantId,
+      identityId,
+      recordId,
+      occurredAt: this.now().toISOString(),
+    });
+  }
