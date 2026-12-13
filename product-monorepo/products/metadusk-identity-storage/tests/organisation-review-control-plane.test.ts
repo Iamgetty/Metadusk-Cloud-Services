@@ -169,6 +169,41 @@ test("DynamoDB review decision and audit event are one conditional transaction",
   assert.match(String(transaction.input.TransactItems?.[1]?.Put?.Item?.SK), /^AUDIT#0000000002$/);
 });
 
+test("DynamoDB approved-review provisioning atomically writes review, tenant and both audit records", async () => {
+  const commands: unknown[] = [];
+  const client = {
+    async send(command: unknown) {
+      commands.push(command);
+      if (command instanceof GetCommand) return { Item: {
+        entityType: "MIS_ORGANISATION_REVIEW",
+        reviewCaseId: "orgrev_" + "d".repeat(32),
+        status: "APPROVED", version: 2, intake,
+        createdAt: "2026-12-13T00:00:00.000Z", createdBy: submitter.actorId,
+        updatedAt: "2026-12-13T00:00:00.000Z", updatedBy: approver.actorId,
+        decisionBy: approver.actorId, decidedAt: "2026-12-13T00:00:00.000Z",
+        approvedConfiguration: configuration,
+      } };
+      if (command instanceof TransactWriteCommand) return {};
+      throw new Error("Unexpected DynamoDB command");
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const repository = new DynamoDbOrganisationReviewRepository(client, "mis-table");
+  const service = new OrganisationReviewService(repository, () => new Date("2026-12-13T00:00:00.000Z"), () => "8".repeat(32));
+  const result = await service.provisionApproved(
+    { actorId: "mcs_tenant_operator", scopes: ["mcs.mis.tenants.manage"] },
+    "orgrev_" + "d".repeat(32),
+    2,
+  );
+  const transaction = commands.find((command) => command instanceof TransactWriteCommand) as TransactWriteCommand;
+  assert.equal(transaction.input.TransactItems?.length, 4);
+  assert.equal(result.review.status, "PROVISIONED");
+  assert.equal(result.tenant.status, "PROVISIONING");
+  assert.equal(result.tenant.region, configuration.region);
+  assert.equal(transaction.input.TransactItems?.[0]?.Put?.ConditionExpression, "#version = :expected AND #status = :approved");
+  assert.equal(transaction.input.TransactItems?.[2]?.Put?.Item?.entityType, "MIS_TENANT");
+  assert.equal(transaction.input.TransactItems?.[3]?.Put?.Item?.action, "TENANT_PROVISIONED_FROM_ORGANISATION_REVIEW");
+});
+
 test("private MCS HTTP routes authenticate review intake and enforce independent decision", async (t) => {
   const service = new OrganisationReviewService(new MemoryReviewRepository(), () => new Date("2026-12-13T00:00:00.000Z"), () => "e".repeat(32));
   const server = createMisInternalControlPlaneServer({
