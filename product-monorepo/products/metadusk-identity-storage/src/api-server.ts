@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { authenticateBearer, AuthenticationError, createJwtVerifier, type TokenVerifier } from "./auth.js";
 import { IdentityRecordService, RecordNotFoundError, VersionConflictError } from "./identity-record-service.js";
-import { StorageQuotaExceededError } from "./dynamodb-identity-record-repository.js";
+import { RecordTransitionInProgressError, StorageQuotaExceededError } from "./dynamodb-identity-record-repository.js";
 import { InvalidRecordError } from "./validation.js";
 import type { CreateIdentityRecordInput } from "./types.js";
 import { createIdentityRecordRepository, createRecordActivityTracker, createStorageRestoreService, createUsageRepository } from "./create-repository.js";
@@ -76,7 +76,7 @@ function statusFor(error: unknown): number {
   if (error instanceof RestoreNotRequiredError || error instanceof RestoreOperationConflictError) return 409;
   if (error instanceof Error && /restoreDays|requestId is required/.test(error.message)) return 400;
   if (error instanceof Error && /fully archived/.test(error.message)) return 409;
-  if (error instanceof VersionConflictError || error instanceof StorageQuotaExceededError || error instanceof IdempotencyConflictError || error instanceof DuplicateUsageEventError) return 409;
+  if (error instanceof VersionConflictError || error instanceof RecordTransitionInProgressError || error instanceof StorageQuotaExceededError || error instanceof IdempotencyConflictError || error instanceof DuplicateUsageEventError) return 409;
   if (error instanceof MonthlyRequestQuotaExceededError) return 429;
   if (error instanceof TenantNotActiveForUsageError) return 403;
   if (error instanceof InvalidRecordError || (error instanceof Error && /invalid pagination cursor|limit must be/i.test(error.message))) return 400;
@@ -251,7 +251,7 @@ export function createMisApiServer(options: {
         await audit({ event: "request.denied", ...(context ? { tenantId: context.tenantId, subjectId: context.subjectId } : {}), requestId: id, timestamp: new Date().toISOString() }).catch(() => undefined);
       }
       writeJson(response, status, {
-        error: status === 500 ? "internal_error" : status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status === 409 ? (error instanceof StorageQuotaExceededError ? "storage_quota_exceeded" : error instanceof DuplicateUsageEventError ? "request_already_admitted" : error instanceof IdempotencyConflictError || error instanceof RestoreOperationConflictError ? "idempotency_conflict" : error instanceof RestoreNotRequiredError ? "restore_not_required" : "version_conflict") : status === 413 ? "payload_too_large" : status === 429 ? (error instanceof MonthlyRequestQuotaExceededError ? "monthly_request_quota_exceeded" : "rate_limited") : status === 428 ? "precondition_required" : "invalid_request",
+        error: status === 500 ? "internal_error" : status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status === 409 ? (error instanceof StorageQuotaExceededError ? "storage_quota_exceeded" : error instanceof RecordTransitionInProgressError ? "record_transition_in_progress" : error instanceof DuplicateUsageEventError ? "request_already_admitted" : error instanceof IdempotencyConflictError || error instanceof RestoreOperationConflictError ? "idempotency_conflict" : error instanceof RestoreNotRequiredError ? "restore_not_required" : "version_conflict") : status === 413 ? "payload_too_large" : status === 429 ? (error instanceof MonthlyRequestQuotaExceededError ? "monthly_request_quota_exceeded" : "rate_limited") : status === 428 ? "precondition_required" : "invalid_request",
         requestId: id,
       });
     }
