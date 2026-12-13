@@ -148,11 +148,11 @@ export function createMisApiServer(options: {
     let id = randomUUID();
     let context;
     try {
-      id = requestId(request);
       if (request.method === "GET" && request.url === "/healthz") {
         writeJson(response, 200, { status: "ok", service: "mis-api" });
         return;
       }
+      id = requestId(request);
 
       const ip = request.socket.remoteAddress ?? "unknown";
       const window = windows.get(ip);
