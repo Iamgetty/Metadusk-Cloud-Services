@@ -1,55 +1,65 @@
 # MIS Client Integration Guide
 
 **Audience:** external organisations and application developers  
-**Status:** product delivery design; API is not deployed.
+**Status:** API implementation is on the open PR #6 branch; the service is not deployed or commercially available.
 
-## Client experience
+## Intended client experience
 
-MIS is consumed as a managed storage platform. Clients integrate through a versioned HTTPS API or supported SDK; they do not receive direct access to the underlying DynamoDB table or AWS credentials.
+MIS is a managed, multi-tenant store for approved identity-related records and metadata. Clients integrate through a versioned HTTPS API or supported SDK; they do not receive direct access to DynamoDB or AWS credentials.
 
-1. **Organisation onboarding:** MCS verifies the organisation, creates a tenant, agrees the service plan and configures permitted regions, quotas and retention defaults.
-2. **Application registration:** the organisation registers one or more server-side applications and receives credentials through a secure onboarding flow. Production credentials are never embedded in browsers or mobile apps.
-3. **Authentication:** the client application authenticates using the approved machine-to-machine mechanism. MIS validates the credential and resolves the tenant from trusted server-side identity claims.
-4. **Record operations:** the client creates, reads, updates and requests deletion of approved identity-related records through the API.
-5. **Operations:** the client can review usage, request exports, manage retention settings where permitted, and contact MCS support.
+1. MCS reviews the organisation, permitted data, region, retention and quotas.
+2. MCS provisions a tenant in PROVISIONING; a different authorised operator approves activation.
+3. DII (or another approved issuer) registers the server-side application and issues/rotates credentials. MIS does not issue credentials.
+4. The client obtains a short-lived machine-to-machine token. MIS validates the token and resolves tenant identity from verified claims.
+5. The client creates, reads, updates and requests deletion of approved metadata records through the API.
+
+See [Tenant Onboarding Runbook](TENANT-ONBOARDING-RUNBOOK.md) and [DII Machine Identity Integration Contract](DII-MACHINE-IDENTITY-INTEGRATION.md).
 
 ## Tenant isolation
 
-- Tenant identity is derived from validated authentication context, never accepted as an authoritative request-body or query parameter.
-- Every repository operation is scoped to the resolved tenant and opaque identity/record IDs.
-- A client cannot select another tenant by changing a path, header or payload field.
-- Cross-tenant access attempts must fail closed and be covered by automated negative tests.
+- Tenant identity is derived from validated authentication context, never from a request body or query parameter.
+- Repository operations are scoped to the resolved tenant and opaque identity/record IDs.
+- Cross-tenant GET/list/update/delete attempts are covered by HTTP regression tests.
 - First-party Metadusk identity data uses a separate tenant/security boundary.
 
-## Client API surface
+## Customer API surface
 
-The current versioned API implementation includes:
 - `POST /v1/identities/{identityId}/records` — create an approved record.
-- `GET /v1/identities/{identityId}/records?limit=25&cursor=...` — list records using cursor pagination (default 25; maximum 100 per page).
+- `GET /v1/identities/{identityId}/records?limit=25&cursor=...` — list records using cursor pagination (default 25; maximum 100).
 - `GET /v1/identities/{identityId}/records/{recordId}` — retrieve a record.
 - `PUT /v1/identities/{identityId}/records/{recordId}` — update with optimistic concurrency.
-- `DELETE /v1/identities/{identityId}/records/{recordId}` — request policy-controlled deletion.
+- `DELETE /v1/identities/{identityId}/records/{recordId}` — delete according to tenant policy.
+- `POST /v1/identities/{identityId}/records/{recordId}/restore` — request asynchronous Glacier Flexible/Deep Archive restore.
+- `GET /v1/restores/{restoreId}` — retrieve tenant-scoped restore status.
 
-The list response contains `items` and `nextCursor`; pass a non-null `nextCursor` unchanged as the next request's `cursor` parameter. Cursors are bound to the requested tenant/identity partition and are not DynamoDB keys.
+The list response contains `items` and `nextCursor`; pass a non-null cursor unchanged to the next request. Cursors are bound to the tenant/identity partition and are not DynamoDB keys.
 
-The API contract must not expose DynamoDB keys, AWS account details or internal infrastructure identifiers. The restore request/status endpoints are documented in OpenAPI; the current restore worker does not yet make archived data readable through GET/list.
+## Storage lifecycle behavior
 
-### Request IDs and monthly request allowance
+Customer-safe `storageStatus` values:
+- `HOT`: active record in the hot DynamoDB table.
+- `WARM`: payload in the separate DynamoDB Standard-IA table; GET/list reads through the hot pointer.
+- `ARCHIVE_PENDING`: cold destination is verified but the hot payload remains.
+- `ARCHIVED`: payload is in S3 Glacier. Instant Retrieval is directly readable. Flexible/Deep Archive requires an active restore window.
 
-Send a stable `X-Request-ID` (12–80 URL-safe characters) for every record operation and reuse it only when retrying that same logical request. MIS atomically admits the request, increments the UTC calendar-month counter and stores a durable usage event before invoking the record operation. A repeated ID for the same operation is not charged twice and returns `409 request_already_admitted`; the API does not yet replay the original response. Reusing an ID for another operation returns an idempotency conflict. Requests admitted before a later record-operation failure still count toward the monthly allowance. A configured monthly limit returns `429 monthly_request_quota_exceeded`. If the usage ledger is unavailable, MIS fails closed and does not execute the record operation.
+If a cold record is not currently readable, GET/list or mutation returns HTTP 409 with `restore_required`. Request restore using a stable `X-Request-ID`, poll the returned restore ID, then retry the read or mutation. A list page containing an unavailable cold record returns the same explicit state instead of silently skipping it.
 
-## What clients may store
+Warm and available cold records are rehydrated to hot before update/delete. Internal archive references, object keys, digests and AWS identifiers are never exposed.
 
-Only approved identity-related records and metadata. MIS is not a credential vault or verification decision engine. Passwords and hashes, MFA/recovery secrets, private signing keys, access/session tokens and equivalent authentication secrets are prohibited. Raw identity documents require a separately approved object-storage, malware-scanning, encryption and retention design.
+## Request IDs and monthly request allowance
 
-## Commercial delivery
+Send a stable `X-Request-ID` (12–80 URL-safe characters) for each operation and reuse it only for retries of the same logical request. MIS fingerprints the method, path, precondition and canonical body to detect accidental or malicious reuse with a different request.
 
-MCS may offer subscription tiers with included storage and API allowances, usage-based overages, and enterprise agreements for negotiated capacity, support, residency and service-level commitments. Pricing, quotas and service levels must be published and approved before commercial launch.
+The monthly request admission and durable usage event are atomic. A repeated ID is not charged twice and returns HTTP 409 `request_already_admitted`; a different request using the same ID returns an idempotency conflict. The API does not yet replay the original response, and a request admitted before a later record-operation failure still counts toward the monthly allowance. The monthly limit returns HTTP 429 `monthly_request_quota_exceeded`. If the usage ledger is unavailable, MIS fails closed.
+
+## Permitted data and prohibited secrets
+
+Only approved identity-related records and metadata. MIS is not a credential vault, IAM provider or verification decision engine. Passwords/hashes, MFA/recovery secrets, private signing keys, access/session tokens and equivalent authentication secrets are prohibited. Raw identity documents require a separately approved object-storage, scanning, encryption and retention design.
 
 ## Client responsibilities
 
-Clients remain responsible for lawful collection and use of their data, notices and consent where required, application security, safeguarding their credentials, selecting permitted record types, and requesting retention/deletion actions when appropriate.
+Clients remain responsible for lawful collection and use, required notices/consent, application security, safeguarding DII-issued credentials, selecting permitted record types and requesting retention/deletion actions.
 
 ## Current limitations
 
-This guide describes the intended customer experience, not a currently available service. The record API, JWT/JWKS validation and DynamoDB adapter are implemented on the open PR #6 branch. Tenant provisioning/operator authentication, application credential issuance, production API hosting, SDKs, usage sink/scheduler, customer support workflows, billing and security/operational qualification remain incomplete. The reported DynamoDB table has not been independently verified. MIS is not production-ready or commercially available.
+The open PR #6 branch contains the customer API, JWT/JWKS verification, hot DynamoDB adapter, MCS tenant control-plane server, two-person tenant activation, metering/outbox primitives, warm/cold tier adapters, archive-aware GET/list and safe rehydration logic. DII registration endpoints, production hosting, SDKs, usage sink/scheduler, restore-expiry cleanup, retrieval-cost disclosure, billing, support tooling and security/operational qualification remain incomplete. The reported hot table has not been independently verified. MIS is not production-ready or commercially available.
