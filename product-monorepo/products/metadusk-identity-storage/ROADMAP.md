@@ -113,9 +113,9 @@ Each batch has one bounded outcome. A batch is not complete merely because a typ
 | 3.2 | Atomic stored-byte accounting for record create/update/delete | IMPLEMENTED |
 | 3.3 | Suspended-tenant storage aggregate reconciliation | IMPLEMENTED as a guarded service; operator workflow/periodic operation pending |
 | 3.4 | Durable usage outbox, leases, retry/backoff and dead-letter state | IMPLEMENTED as a worker primitive |
-| 3.5 | Approved downstream sink, scheduler, trusted tenant inventory and dead-letter review/replay | BOUNDED RUNNER OVER MCS-VERIFIED TENANT INVENTORY AND GENERIC HTTPS SINK ADAPTER IMPLEMENTED; approved endpoint/secret, scheduler, inventory provider and dead-letter operator workflow pending |
+| 3.5 | Approved downstream sink, scheduler, trusted tenant inventory and dead-letter review/replay | BOUNDED RUNNER, SANITIZED HTTPS SINK ADAPTER AND MCS-SCOPE AUDITED DEAD-LETTER REPLAY IMPLEMENTED; approved endpoint/secret, scheduler and trusted inventory provider pending |
 | 3.6 | Request response replay/recoverable state after admission but before operation completion | PARTIAL — SHA-256 canonical fingerprint prevents key reuse with a different request; duplicate safe reads are re-executed without double metering. Durable write-response replay and crash-safe operation completion remain unimplemented |
-| 3.7 | Usage/counter reconciliation, drift alerts, tenant usage reporting and operator view | PARTIAL — monthly request-counter dry-run/apply reconciliation implemented and DynamoDB Local qualified; storage-byte reconciliation exists. Drift alerts, scheduled execution, tenant reporting and operator view remain |
+| 3.7 | Usage/counter reconciliation, drift alerts, tenant usage reporting and operator view | PARTIAL — monthly request-counter dry-run/apply reconciliation with transactional audit implemented and DynamoDB Local qualified; storage-byte reconciliation exists. Drift alerts, scheduled execution, tenant reporting and operator view remain |
 | 3.8 | Commercial allowance/overage rules and billing integration | PRODUCT/COMMERCIAL DECISION PENDING; no billing or payment collection exists |
 
 **Exit gate:** recoverable request semantics, reconciled counters, observable outbox delivery and proven quota behavior. No invoice/payment work before commercial approval.
@@ -140,7 +140,7 @@ Approved direction:
 | 4.8 | Warm DynamoDB Standard-IA repository, movement adapter and reconciliation | IMPLEMENTED — atomic hot→warm pointer move, verified GET/list read-through and warm→hot rehydration; AWS inspection confirms no warm table exists; Standard-IA table/IaC and AWS qualification pending |
 | 4.9 | Archive-aware GET/list routing and customer-visible restored-record read path | IMPLEMENTED — HOT/WARM/ARCHIVE_PENDING/ARCHIVED projections; Instant Retrieval direct reads; Flexible/Deep Archive returns explicit restore_required until available |
 | 4.10 | Safe warm/cold rehydration, version conflict handling and temporary restored-copy expiry/cleanup worker | WARM AND COLD REHYDRATION IMPLEMENTED with digest/version/tenant checks and transactional manifest update; bounded MCS-inventory restore-expiry ledger worker implemented (S3 temporary copies expire under Glacier restore window); scheduler/inventory remains |
-| 4.11 | Retrieval tier/cost estimate and customer disclosure before any billable retrieval | NOT IMPLEMENTED |
+| 4.11 | Retrieval tier/cost estimate and customer disclosure before any billable retrieval | PARTIAL — itemized estimator implemented using an MCS-approved time-bounded rate card; no production rate card, customer quote endpoint, acknowledgement or billing integration is approved |
 | 4.12 | Enable source payload cleanup only after archive reads, rehydration, restore expiry and recovery tests pass | GUARDED CLEANUP IMPLEMENTED; `MIS_ARCHIVE_READS_ENABLED` remains off. AWS inspection found no MIS archive bucket/KMS or warm table; production opt-in remains gated on provisioning approval, restore-expiry cleanup, AWS integration, failure recovery and cost disclosure |
 
 **Critical safety state:** cold cleanup is controlled by `MIS_ARCHIVE_READS_ENABLED=true` in the separate transition worker. Without the flag or archive-read adapter, source payload is retained and the durable operation remains SOURCE_COMMITTED (SOURCE_RETAINED), not COMPLETED. With the gate enabled, cleanup requires verified S3 destination/manifest, active lease and suspended tenant; it atomically removes only the data field and leaves an ARCHIVED pointer. Customer GET/list resolves that pointer through the archive manifest and S3 adapter; Flexible/Deep Archive requires an unexpired restore. The 2026-12-13 read-only AWS baseline confirms the hot table and its PITR/deletion protection, but no warm table, MIS archive bucket or MIS-specific KMS alias exists. Do not enable cleanup until dedicated resources/IAM are approved and deployed, the customer API archive read path is live, and restore-expiry/cost/recovery tests pass.
@@ -223,14 +223,15 @@ Do not start later-stage commercial or launch tasks while an earlier stage has u
 Implemented code families on PR #6:
 - Customer API/auth/domain: `api-server.ts`, `auth.ts`, `identity-record-service.ts`, `validation.ts`, `types.ts`.
 - DynamoDB hot store and tenant control plane: `dynamodb-identity-record-repository.ts`, `tenant-control-plane.ts`.
-- Usage/quota/reconciliation: `usage-metering.ts`, `usage-outbox.ts`, `http-usage-event-sink.ts`, `usage-reconciliation.ts`, `distributed-rate-limit.ts`, `storage-reconciliation.ts`.
+- Usage/quota/reconciliation: `usage-metering.ts`, `usage-outbox.ts` (sanitized sink and audited replay), `http-usage-event-sink.ts`, `usage-reconciliation.ts`, `distributed-rate-limit.ts`, `storage-reconciliation.ts`.
+- Archive pricing: `archive-retrieval-quote.ts` (MCS-approved rate-card estimate only; no billing).
 - Lifecycle policy/activity/inventory: `storage-lifecycle.ts`, `record-activity.ts`, `storage-lifecycle-inventory.ts`, `storage-activity-backfill.ts`, `lifecycle-policy-resolver.ts`, `lifecycle-policy-control-plane.ts`.
 - Durable transition/archive: `lifecycle-operation-ledger.ts`, `storage-transition.ts`, `dynamodb-storage-transition.ts`, `dynamodb-archived-record.ts`, `dynamodb-warm-storage.ts`, `s3-glacier-archive-store.ts`, `storage-archive-manifest.ts`.
 - Restore: `storage-restore-ledger.ts`, `storage-restore-service.ts`, `storage-restore-worker.ts`, `storage-restore-expiry-worker.ts`.
 - MCS onboarding: `internal-control-plane-server.ts`, DII machine identity contract and tenant onboarding runbook.
 - API contract, Dockerfile, environment example, CI workflow and docs are present.
 
-The above is repository implementation, not a claim of live infrastructure. No production AWS setup, warm table, MIS archive bucket, dedicated KMS key, IAM role, scheduler or approved downstream endpoint has been provisioned. Generic sink/worker adapters are code-only; no paid retrieval or deployment has been performed.
+The above is repository implementation, not a claim of live infrastructure. No production AWS setup, warm table, MIS archive bucket, dedicated KMS key, IAM role, scheduler or approved downstream endpoint has been provisioned. Generic sink/worker adapters and rate-card estimator are code-only; no paid retrieval or deployment has been performed.
 
 ## 7. Completion and change-control rules
 
