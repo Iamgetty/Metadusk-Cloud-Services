@@ -113,9 +113,9 @@ Each batch has one bounded outcome. A batch is not complete merely because a typ
 | 3.2 | Atomic stored-byte accounting for record create/update/delete | IMPLEMENTED |
 | 3.3 | Suspended-tenant storage aggregate reconciliation | IMPLEMENTED as a guarded service; operator workflow/periodic operation pending |
 | 3.4 | Durable usage outbox, leases, retry/backoff and dead-letter state | IMPLEMENTED as a worker primitive |
-| 3.5 | Approved downstream sink, scheduler, trusted tenant inventory and dead-letter review/replay | BOUNDED RUNNER, SANITIZED HTTPS SINK ADAPTER AND MCS-SCOPE AUDITED DEAD-LETTER REPLAY IMPLEMENTED; approved endpoint/secret, scheduler and trusted inventory provider pending |
+| 3.5 | Approved downstream sink, scheduler, trusted tenant inventory and dead-letter review/replay | BOUNDED RUNNER, SANITIZED HTTPS SINK ADAPTER, MCS-SCOPE AUDITED DEAD-LETTER REPLAY AND PRIVATE CONTROL-PLANE ROUTES IMPLEMENTED; approved endpoint/secret, scheduler and trusted inventory provider pending |
 | 3.6 | Request response replay/recoverable state after admission but before operation completion | PARTIAL — SHA-256 canonical fingerprint prevents key reuse with a different request; duplicate safe reads are re-executed without double metering. Durable write-response replay and crash-safe operation completion remain unimplemented |
-| 3.7 | Usage/counter reconciliation, drift alerts, tenant usage reporting and operator view | PARTIAL — monthly request-counter dry-run/apply reconciliation with transactional audit implemented and DynamoDB Local qualified; storage-byte reconciliation exists. Drift alerts, scheduled execution, tenant reporting and operator view remain |
+| 3.7 | Usage/counter reconciliation, drift alerts, tenant usage reporting and operator view | PARTIAL — monthly request-counter dry-run/apply reconciliation with transactional audit, private MCS control-plane route and DynamoDB Local qualification implemented; storage-byte reconciliation exists. Drift alerts, scheduled execution, tenant reporting and operator dashboard remain |
 | 3.8 | Commercial allowance/overage rules and billing integration | PRODUCT/COMMERCIAL DECISION PENDING; no billing or payment collection exists |
 
 **Exit gate:** recoverable request semantics, reconciled counters, observable outbox delivery and proven quota behavior. No invoice/payment work before commercial approval.
@@ -213,7 +213,7 @@ Only work on the next incomplete batch in Programme 1, in this order:
 1. **Stage 0:** docs/PR reconciliation is complete; canonical workspace acceptance still depends on PR #5 → PR #6 merge sequence and explicit approval.
 2. **Stage 1:** DynamoDB Local and JWT/JWKS tests are passing. Complete OpenAPI/server conformance and distributed throttling design; real AWS writes/integration tests require explicit approval.
 3. **Stage 2:** resolve the DII/MAS issuer ownership ADR, connect the approved MCS issuer/private listener/audit forwarding, and complete the external organisation review/support workflow.
-4. **Stage 3:** implement durable response replay/crash recovery; connect an approved usage sink, scheduler and MCS tenant inventory; add reconciliation/reporting.
+4. **Stage 3:** implement durable write-response replay/crash recovery; connect an approved usage sink, scheduler and MCS tenant inventory; add drift alerts, tenant reporting and operational dashboards. Private operator routes for usage reconciliation and audited dead-letter replay are now implemented.
 5. **Stage 4:** prepare dedicated warm table, S3 archive bucket and KMS key through reviewed IaC after approval; add restore-expiry cleanup, retrieval cost/disclosure, failure-injection and real AWS integration. Keep `MIS_ARCHIVE_READS_ENABLED` off until the customer read path and recovery are qualified.
 
 Do not start later-stage commercial or launch tasks while an earlier stage has unresolved safety dependencies.
