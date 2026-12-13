@@ -4,6 +4,7 @@ import { DynamoDbIdentityRecordRepository } from "./dynamodb-identity-record-rep
 import { DynamoDbTenantMetadataRepository } from "./tenant-control-plane.js";
 import { DynamoDbUsageRepository } from "./usage-metering.js";
 import { DynamoDbUsageOutboxRepository } from "./usage-outbox.js";
+import { DynamoDbLifecycleOperationLedger } from "./lifecycle-operation-ledger.js";
 
 function createDocumentClient(): DynamoDBDocumentClient {
   const region = process.env.AWS_REGION ?? "eu-north-1";
@@ -41,6 +42,11 @@ export function createUsageRepository() {
   return new DynamoDbUsageRepository(createDocumentClient(), requiredTableName());
 }
 
+
+/** Creates the durable lifecycle operation ledger on the existing MIS table. */
+export function createLifecycleOperationLedger() {
+  return new DynamoDbLifecycleOperationLedger(createDocumentClient(), requiredTableName());
+}
 
 /** Creates the internal pending-event repository for a separately scheduled MCS worker. */
 export function createUsageOutboxRepository() {
