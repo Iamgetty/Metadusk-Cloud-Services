@@ -3,8 +3,9 @@ import {
   GetCommand,
   PutCommand,
   DeleteCommand,
+  QueryCommand,
 } from "@aws-sdk/lib-dynamodb";
-import type { IdentityRecordRepository, PutRecordCommand, IdentityRecord } from "./types.js";
+import type { IdentityRecordRepository, PutRecordCommand, IdentityRecord, IdentityRecordPage } from "./types.js";
 import { VersionConflictError } from "./identity-record-service.js";
 
 function partitionKey(tenantId: string, identityId: string): string {
@@ -13,6 +14,27 @@ function partitionKey(tenantId: string, identityId: string): string {
 
 function sortKey(recordId: string): string {
   return `RECORD#${recordId}`;
+}
+
+function encodeCursor(sortKeyValue: string): string {
+  return Buffer.from(sortKeyValue, "utf8").toString("base64url");
+}
+
+function decodeCursor(cursor: string | undefined): string | undefined {
+  if (cursor === undefined) return undefined;
+  if (cursor.length > 512 || !/^[A-Za-z0-9_-]+$/.test(cursor)) {
+    throw new Error("Invalid pagination cursor.");
+  }
+  let decoded: string;
+  try {
+    decoded = Buffer.from(cursor, "base64url").toString("utf8");
+  } catch {
+    throw new Error("Invalid pagination cursor.");
+  }
+  if (!decoded.startsWith("RECORD#") || decoded.length <= 7 || decoded.length > 136) {
+    throw new Error("Invalid pagination cursor.");
+  }
+  return decoded;
 }
 
 /**
@@ -71,6 +93,41 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
     if (!result.Item) return null;
     const { PK: _pk, SK: _sk, entityType: _entityType, ...record } = result.Item;
     return record as IdentityRecord;
+  }
+
+  async list(input: {
+    tenantId: string;
+    identityId: string;
+    limit: number;
+    cursor?: string;
+  }): Promise<IdentityRecordPage> {
+    const exclusiveSortKey = decodeCursor(input.cursor);
+    const result = await this.client.send(new QueryCommand({
+      TableName: this.tableName,
+      KeyConditionExpression: "PK = :pk AND begins_with(SK, :recordPrefix)",
+      ExpressionAttributeValues: {
+        ":pk": partitionKey(input.tenantId, input.identityId),
+        ":recordPrefix": "RECORD#",
+      },
+      Limit: input.limit,
+      ScanIndexForward: false,
+      ConsistentRead: true,
+      ...(exclusiveSortKey === undefined ? {} : {
+        ExclusiveStartKey: {
+          PK: partitionKey(input.tenantId, input.identityId),
+          SK: exclusiveSortKey,
+        },
+      }),
+    }));
+    const items = (result.Items ?? []).map((item) => {
+      const { PK: _pk, SK: _sk, entityType: _entityType, ...record } = item;
+      return record as IdentityRecord;
+    });
+    const lastSortKey = result.LastEvaluatedKey?.SK;
+    return {
+      items,
+      nextCursor: typeof lastSortKey === "string" ? encodeCursor(lastSortKey) : null,
+    };
   }
 
   async delete(input: {
