@@ -9,7 +9,7 @@ import { DynamoDbIdentityRecordRepository } from "./dynamodb-identity-record-rep
 import { DynamoDbArchivedRecordRepository } from "./dynamodb-archived-record.js";
 import { DynamoDbTenantMetadataRepository, TenantControlPlaneService } from "./tenant-control-plane.js";
 import { DynamoDbUsageRepository } from "./usage-metering.js";
-import { DynamoDbUsageOutboxRepository, UsageOutboxRunner, type UsageEventSink } from "./usage-outbox.js";
+import { DynamoDbUsageOutboxRepository, UsageOutboxRunner, UsageDeadLetterReplayService, type UsageEventSink } from "./usage-outbox.js";
 import { DynamoDbUsageReconciliationRepository, UsageReconciliationService } from "./usage-reconciliation.js";
 import { DynamoDbLifecycleOperationLedger } from "./lifecycle-operation-ledger.js";
 import { DynamoDbRecordActivityTracker } from "./record-activity.js";
@@ -246,4 +246,10 @@ export function createUsageReconciliationService() {
   return new UsageReconciliationService(
     new DynamoDbUsageReconciliationRepository(createDocumentClient(), requiredTableName()),
   );
+}
+
+
+/** Creates the MCS-only audited usage dead-letter replay service. */
+export function createUsageDeadLetterReplayService() {
+  return new UsageDeadLetterReplayService(createUsageOutboxRepository());
 }
