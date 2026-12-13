@@ -173,6 +173,7 @@ export class UsageOutboxRunner {
   }
 
   async runTenant(tenantId: string): Promise<UsageOutboxRunResult> {
+    assertTenantId(tenantId);
     const pending = await this.repository.listPending(tenantId, this.batchSize);
     let claimed = 0, delivered = 0, failed = 0, leaseLost = 0, deadLettered = 0;
     for (const candidate of pending) {
