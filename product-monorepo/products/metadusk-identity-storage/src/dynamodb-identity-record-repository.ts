@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   DynamoDBDocumentClient,
   GetCommand,
@@ -8,6 +9,7 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 import type { IdentityRecordRepository, PutRecordCommand, IdentityRecord, IdentityRecordPage } from "./types.js";
 import { lifecycleRecordDigest, type LifecycleRecord } from "./storage-transition.js";
+import { DynamoDbWarmStorageMover } from "./dynamodb-warm-storage.js";
 import { VersionConflictError } from "./identity-record-service.js";
 
 function partitionKey(tenantId: string, identityId: string): string {
@@ -84,6 +86,26 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
     }
   }
 
+  private async ensureHotRecord(
+    input: { readonly tenantId: string; readonly identityId: string; readonly recordId: string },
+    current: IdentityRecord,
+  ): Promise<IdentityRecord> {
+    if (current.storageStatus !== "WARM") return current;
+    if (!this.warmTableName) throw new RecordTransitionInProgressError();
+    const mover = new DynamoDbWarmStorageMover(this.client, this.tableName, this.warmTableName);
+    const result = await mover.rehydrateToHot({
+      ...input,
+      expectedVersion: current.version,
+      transitionId: "rehydrate_" + randomUUID().replace(/-/g, ""),
+    });
+    if (result === "CONFLICT") throw new RecordTransitionInProgressError();
+    const latest = await this.get(input);
+    if (!latest || latest.version !== current.version || latest.storageStatus === "WARM") {
+      throw new RecordTransitionInProgressError();
+    }
+    return latest;
+  }
+
   async put(command: PutRecordCommand): Promise<void> {
     const item = {
       PK: partitionKey(command.tenantId, command.identityId),
@@ -104,8 +126,11 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
     const newBytes = payloadBytes(command.record);
     let oldBytes = 0;
     if (command.expectedVersion !== undefined) {
-      const current = await this.get({ tenantId: command.tenantId, identityId: command.identityId, recordId: command.record.recordId });
+      let current = await this.get({ tenantId: command.tenantId, identityId: command.identityId, recordId: command.record.recordId });
       if (!current || current.version !== command.expectedVersion) throw new VersionConflictError();
+      current = await this.ensureHotRecord({
+        tenantId: command.tenantId, identityId: command.identityId, recordId: command.record.recordId,
+      }, current);
       oldBytes = payloadBytes(current);
     }
     const delta = newBytes - oldBytes;
@@ -258,8 +283,9 @@ export class DynamoDbIdentityRecordRepository implements IdentityRecordRepositor
     recordId: string;
     expectedVersion: number;
   }): Promise<void> {
-    const current = await this.get(input);
+    let current = await this.get(input);
     if (!current || current.version !== input.expectedVersion) throw new VersionConflictError();
+    current = await this.ensureHotRecord(input, current);
     const metadata = await this.client.send(new GetCommand({
       TableName: this.tableName,
       Key: { PK: `TENANT#${input.tenantId}`, SK: "METADATA" },
