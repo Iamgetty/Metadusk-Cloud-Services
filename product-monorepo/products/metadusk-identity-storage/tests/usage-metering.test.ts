@@ -22,7 +22,7 @@ class MemoryUsageRepository implements UsageRepository {
   async admit(event: UsageEvent): Promise<"admitted" | "duplicate"> {
     const existing = this.events.get(event.eventId);
     if (existing) {
-      if (existing.operation !== event.operation) throw new IdempotencyConflictError();
+      if (existing.operation !== event.operation || existing.requestFingerprint !== event.requestFingerprint) throw new IdempotencyConflictError();
       return "duplicate";
     }
     const month = new Date(event.occurredAt).toISOString().slice(0, 7);
@@ -49,6 +49,7 @@ const event = (overrides: Partial<UsageEvent> = {}): UsageEvent => ({
   operation: "record.create",
   occurredAt: "2026-12-13T00:00:00.000Z",
   storageDeltaBytes: 0,
+  requestFingerprint: "a".repeat(64),
   ...overrides,
 });
 
@@ -81,7 +82,7 @@ test("does not execute a second admission when the same request ID already exist
       if (command instanceof GetCommand) {
         return { Item: command.input.Key?.SK === "METADATA"
           ? { status: "ACTIVE", version: 1, monthlyRequestLimit: null }
-          : { operation: "record.create", month: "2026-12", deliveryStatus: "PENDING" } };
+          : { operation: "record.create", month: "2026-12", requestFingerprint: event().requestFingerprint, deliveryStatus: "PENDING" } };
       }
       if (command instanceof TransactWriteCommand) {
         const error = new Error("transaction cancelled");
@@ -149,4 +150,18 @@ test("DynamoDB usage snapshot accepts valid UTC months and rejects malformed mon
   assert.deepEqual(await repository.get(tenantId, "2026-12"), { successfulRequests: 12, storageBytes: 4096 });
   await assert.rejects(repository.get(tenantId, "2026-13"), InvalidUsageEventError);
   await assert.rejects(repository.get(tenantId, "2026-1"), InvalidUsageEventError);
+});
+
+test("same idempotency key with a different request fingerprint is rejected", async () => {
+  const service = new UsageMeteringService(new MemoryUsageRepository());
+  assert.equal(await service.admitRequest(event()), "admitted");
+  assert.equal(await service.admitRequest(event()), "duplicate");
+  await assert.rejects(
+    service.admitRequest(event({ requestFingerprint: "b".repeat(64) })),
+    IdempotencyConflictError,
+  );
+  await assert.rejects(
+    service.admitRequest(event({ requestFingerprint: "not-a-digest" })),
+    InvalidUsageEventError,
+  );
 });
