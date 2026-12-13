@@ -5,6 +5,11 @@ import type {
   LifecycleOperationStage,
 } from "./lifecycle-operation-ledger.js";
 
+export type StorageArchiveDestination =
+  | "S3_GLACIER_INSTANT_RETRIEVAL"
+  | "S3_GLACIER_FLEXIBLE_RETRIEVAL"
+  | "S3_GLACIER_DEEP_ARCHIVE";
+
 export interface LifecycleRecord {
   readonly tenantId: string;
   readonly identityId: string;
@@ -41,7 +46,7 @@ export interface StorageTransitionRepository {
   }): Promise<LifecycleSourceSnapshot | null>;
   writeDestination(input: {
     readonly transitionId: string;
-    readonly destination: string;
+    readonly destination: StorageArchiveDestination;
     readonly record: LifecycleRecord;
     readonly digest: string;
   }): Promise<{ readonly destinationRef: string }>;
@@ -49,8 +54,9 @@ export interface StorageTransitionRepository {
     readonly tenantId: string;
     readonly identityId: string;
     readonly recordId: string;
+    readonly recordVersion: number;
     readonly transitionId: string;
-    readonly destination: string;
+    readonly destination: StorageArchiveDestination;
   }): Promise<{ readonly record?: LifecycleRecord; readonly digest: string } | null>;
   markSourceTransitioned(input: {
     readonly transitionId: string;
@@ -69,7 +75,7 @@ export interface StorageTransitionRepository {
 
 export interface StorageTransitionInput {
   readonly transitionId: string;
-  readonly destination: string;
+  readonly destination: StorageArchiveDestination;
   readonly tenantId: string;
   readonly identityId: string;
   readonly recordId: string;
@@ -211,6 +217,7 @@ export async function executeStorageTransition(
       tenantId: input.tenantId,
       identityId: input.identityId,
       recordId: input.recordId,
+      recordVersion: input.expectedVersion,
       transitionId: input.transitionId,
       destination: input.destination,
     });
