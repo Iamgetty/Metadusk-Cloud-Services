@@ -256,7 +256,7 @@ test("HTTP API returns a stable conflict when a record is locked for archival tr
   const record = await created.json() as IdentityRecord;
   const updated = await fetch(`${base}/v1/identities/identity_0001/records/${record.recordId}`, {
     method: "PUT",
-    headers: { authorization: "Bearer valid", "content-type": "application/json", "if-match": "\\\"1\\\"" },
+    headers: { authorization: "Bearer valid", "content-type": "application/json", "if-match": "\\"1\\"" },
     body: JSON.stringify({ recordType: "CONTACT_PROFILE", schemaVersion: 1, data: { displayName: "Changed" } }),
   });
   assert.equal(updated.status, 409);
