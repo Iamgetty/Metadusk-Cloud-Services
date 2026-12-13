@@ -17,7 +17,7 @@
 | `MIS_JWT_ISSUER` | Exact expected JWT issuer |
 | `MIS_JWT_AUDIENCE` | Expected API audience |
 | `PORT` | HTTP listen port, default 8080 |
-| `MIS_API_AUTOSTART` | Set to `true` for the process entrypoint |
+| `MIS_API_AUTOSTART` | Set to `true` for the customer API process entrypoint |\n| `MIS_MCS_JWKS_URL` | Separate HTTPS JWKS endpoint for MCS operator/workload tokens |\n| `MIS_MCS_JWT_ISSUER` | Exact expected MCS token issuer |\n| `MIS_MCS_JWT_AUDIENCE` | Dedicated MCS control-plane audience |
 
 Do not place AWS access keys, signing private keys, client secrets or production tokens in environment files, container images or source control. Use a workload role and a managed secret/identity provider.
 
@@ -96,3 +96,10 @@ MCS must provide:
 - Monitoring and an operator workflow to inspect and safely replay `DEAD_LETTER` events.
 
 The runner uses conditional leases to prevent concurrent workers from owning the same event, reclaims expired leases, retries failures with exponential backoff and moves events to `DEAD_LETTER` after the configured maximum attempts (default 12). The current code supplies the worker primitive only: no scheduler, tenant inventory integration, sink, Lambda, queue or AWS resource is created.
+
+
+## Separate MCS tenant control plane
+
+The internal control-plane server is created with `createInternalControlPlaneServer()` and is deliberately not auto-started by the customer API entrypoint. It uses a separate MCS JWT verifier and the `mcs.mis.tenants.manage` scope. It provides tenant provision, metadata read and version-checked status-transition routes under `/internal/v1/tenants`.
+
+Run it as a distinct service/listener behind private networking and MCS workload identity. Do not bind it to the customer-facing listener or expose it publicly. MCS must provide the dedicated token issuer/audience/JWKS configuration, private networking, audit sink/retention and operator review process. The code does not provision these infrastructure controls.
