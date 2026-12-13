@@ -34,7 +34,7 @@ export class DynamoDbRecordActivityTracker implements RecordActivityTracker {
     }
     const timestamp = Date.parse(input.occurredAt);
     if (!Number.isFinite(timestamp)) throw new Error("occurredAt must be a valid timestamp.");
-    const epoch = Math.floor(timestamp / 1000);
+    const epochMs = timestamp;
     try {
       await this.client.send(new UpdateCommand({
         TableName: this.tableName,
@@ -42,15 +42,15 @@ export class DynamoDbRecordActivityTracker implements RecordActivityTracker {
           PK: identityPartition(input.tenantId, input.identityId),
           SK: "ACTIVITY#RECORD#" + input.recordId,
         },
-        UpdateExpression: "SET entityType = :entityType, tenantId = :tenantId, identityId = :identityId, recordId = :recordId, lastActivityAt = :occurredAt, lastActivityAtEpoch = :epoch",
-        ConditionExpression: "attribute_not_exists(lastActivityAtEpoch) OR lastActivityAtEpoch <= :epoch",
+        UpdateExpression: "SET entityType = :entityType, tenantId = :tenantId, identityId = :identityId, recordId = :recordId, lastActivityAt = :occurredAt, lastActivityAtEpochMs = :epochMs",
+        ConditionExpression: "attribute_not_exists(lastActivityAtEpochMs) OR lastActivityAtEpochMs <= :epochMs",
         ExpressionAttributeValues: {
           ":entityType": "MIS_RECORD_ACTIVITY",
           ":tenantId": input.tenantId,
           ":identityId": input.identityId,
           ":recordId": input.recordId,
           ":occurredAt": new Date(timestamp).toISOString(),
-          ":epoch": epoch,
+          ":epochMs": epochMs,
         },
       }));
     } catch (error) {
