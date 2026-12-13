@@ -124,7 +124,7 @@ test("verifies archive destination then atomically removes source payload and ma
   assert.ok(transaction);
   const items = transaction.input.TransactItems as Array<Record<string, unknown>>;
   assert.equal(items.length, 4);
-  const sourceUpdate = items.find((item) => "Update" in item && (item.Update as Record<string, unknown>).Key === undefined);
+  const sourceUpdate = items.find((item) => "Update" in item && String((item.Update as Record<string, unknown>).UpdateExpression).includes("REMOVE #data"));
   assert.ok(sourceUpdate);
   assert.ok(items.some((item) => "Update" in item && String((item.Update as Record<string, unknown>).UpdateExpression).includes("archiveCleanedAt")));
 });
