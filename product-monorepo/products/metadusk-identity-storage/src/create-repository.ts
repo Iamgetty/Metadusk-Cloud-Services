@@ -18,6 +18,7 @@ import { DynamoDbStorageRestoreLedger } from "./storage-restore-ledger.js";
 import { DynamoDbArchiveManifestRepository } from "./storage-archive-manifest.js";
 import { StorageRestoreService } from "./storage-restore-service.js";
 import { StorageRestoreWorker } from "./storage-restore-worker.js";
+import { StorageRestoreExpiryWorker } from "./storage-restore-expiry-worker.js";
 import { S3GlacierArchiveObjectStore } from "./s3-glacier-archive-store.js";
 import { DynamoDbStorageTransitionRepository } from "./dynamodb-storage-transition.js";
 import { DynamoDbWarmStorageMover } from "./dynamodb-warm-storage.js";
@@ -230,4 +231,10 @@ export function createHttpUsageEventSink() {
 /** Creates the MCS-scheduled usage runner with its configured HTTPS sink. */
 export function createMcsUsageOutboxRunner() {
   return createUsageOutboxRunner(createHttpUsageEventSink());
+}
+
+
+/** Creates the explicit MCS-scheduled restore-expiry ledger worker. */
+export function createStorageRestoreExpiryWorker() {
+  return new StorageRestoreExpiryWorker(createStorageRestoreLedger());
 }
