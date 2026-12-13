@@ -414,3 +414,14 @@ Implemented on the current PR #6 branch:
 - The inline source payload remains readable while the record is pending cleanup; writes/deletes remain blocked by the conditional DynamoDB mutation guards.
 - Added dedicated DynamoDB repository tests for GET and list projection behavior and documented the field in OpenAPI.
 - This is an interim compatibility layer, not yet a completed archived-read/restore implementation. The source cleanup guard remains active until restore rehydration and final manifest state transitions are implemented and verified.
+
+
+### Standalone Glacier restore execution — 2026-12-13
+
+- Restore requests now retain the archive transition ID and expected canonical payload digest from the manifest; malformed or incomplete archive manifests fail closed.
+- Added a leased standalone StorageRestoreWorker and explicit factory. It is not started by the customer API process.
+- The worker requests retrieval idempotently, schedules non-failure polling while Glacier is restoring, downloads only after S3 reports availability, and validates tenant, identity, record, version and canonical digest before changing state.
+- Restore completion atomically confirms that the original hot source record/version is still present and marks the temporary archive copy available; the durable restore ledger is then marked AVAILABLE.
+- Added worker tests for pending retrieval, lease contention, successful integrity-checked completion and tampered archive rejection.
+- Source payload cleanup remains blocked. This worker does not rewrite or delete the hot record; the source is retained as the safe customer-read path until archive-aware GET/list routing and rehydration are separately implemented.
+- No live S3 retrievals, AWS resource changes, deployments or merges were performed.
