@@ -128,9 +128,9 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
       return {
         record: lifecycleRecord,
         state: "TRANSITIONED",
-        destinationRef: item.archiveRef,
-        digest: item.archiveDigest,
-        transitionId: item.archiveTransitionId,
+        ...(item.archiveRef === undefined ? {} : { destinationRef: item.archiveRef }),
+        ...(item.archiveDigest === undefined ? {} : { digest: item.archiveDigest }),
+        ...(item.archiveTransitionId === undefined ? {} : { transitionId: item.archiveTransitionId }),
       };
     }
     if (item.storageState && item.storageState !== "HOT") return null;
