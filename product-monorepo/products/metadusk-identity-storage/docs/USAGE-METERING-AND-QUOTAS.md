@@ -53,7 +53,7 @@ Safety requirements:
 - Do not create new DynamoDB tables or indexes for this stage; the existing table's primary key supports these records.
 - IAM requires `dynamodb:GetItem` and `dynamodb:TransactWriteItems` for request admission, plus `dynamodb:Query` and `dynamodb:UpdateItem` for the leased outbox worker, in addition to the record API actions. Scope permissions to the exact MIS table ARN.
 - Write operations still do not persist/replay their original HTTP response. Duplicate write requests return `409 request_already_admitted`; safe read retries are re-executed without incrementing usage twice.
-- The generic HTTPS sink adapter and audited dead-letter replay service are implemented, but an approved endpoint/credential, scheduler/tenant-inventory source, operator review interface, stuck-event alerting and operational dashboards remain outstanding. The worker defaults to 12 attempts with a one-second exponential base capped at one hour; MCS must approve these defaults and define poison-event handling before production use.
+- The generic HTTPS sink adapter and audited dead-letter replay service are implemented. The replay operation is exposed through the private MCS control-plane listener. An approved endpoint/credential, scheduler/tenant-inventory source, stuck-event alerting and operational dashboards remain outstanding. The worker defaults to 12 attempts with a one-second exponential base capped at one hour; MCS must approve these defaults and define poison-event handling before production use.
 - Request admission is now a hard quota boundary; commercial billing, invoice generation and payment collection are not implemented or approved.
 
 
