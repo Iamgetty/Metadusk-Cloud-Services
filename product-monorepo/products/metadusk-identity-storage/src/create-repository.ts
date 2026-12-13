@@ -6,6 +6,7 @@ import { DynamoDbUsageRepository } from "./usage-metering.js";
 import { DynamoDbUsageOutboxRepository } from "./usage-outbox.js";
 import { DynamoDbLifecycleOperationLedger } from "./lifecycle-operation-ledger.js";
 import { DynamoDbRecordActivityTracker } from "./record-activity.js";
+import { DynamoDbStorageLifecycleInventory, type LifecyclePolicyMetadataResolver } from "./storage-lifecycle-inventory.js";
 
 function createDocumentClient(): DynamoDBDocumentClient {
   const region = process.env.AWS_REGION ?? "eu-north-1";
@@ -57,4 +58,9 @@ export function createUsageOutboxRepository() {
 /** Creates the tenant-scoped record activity tracker used by lifecycle policies. */
 export function createRecordActivityTracker() {
   return new DynamoDbRecordActivityTracker(createDocumentClient(), requiredTableName());
+}
+
+/** Creates a Query-only lifecycle inventory reader using an MCS policy resolver. */
+export function createStorageLifecycleInventory(policyResolver: LifecyclePolicyMetadataResolver) {
+  return new DynamoDbStorageLifecycleInventory(createDocumentClient(), requiredTableName(), policyResolver);
 }
