@@ -17,6 +17,7 @@ import {
 class MemoryReviewRepository implements OrganisationReviewRepository {
   readonly cases = new Map<string, OrganisationReviewCase>();
   readonly decisions: OrganisationReviewCase[] = [];
+  readonly tenants = new Map<string, unknown>();
   async create(review: OrganisationReviewCase) {
     if (this.cases.has(review.reviewCaseId)) throw new OrganisationReviewConflictError();
     this.cases.set(review.reviewCaseId, review);
@@ -25,6 +26,13 @@ class MemoryReviewRepository implements OrganisationReviewRepository {
   async resubmit(review: OrganisationReviewCase, expectedVersion: number) {
     if (this.cases.get(review.reviewCaseId)?.version !== expectedVersion) throw new OrganisationReviewConflictError();
     this.cases.set(review.reviewCaseId, review);
+  }
+  async provisionTenant(review: OrganisationReviewCase, expectedVersion: number, tenant: import("../src/tenant-control-plane.js").TenantMetadata) {
+    if (this.cases.get(review.reviewCaseId)?.version !== expectedVersion || this.tenants.has(tenant.tenantId)) {
+      throw new OrganisationReviewConflictError();
+    }
+    this.cases.set(review.reviewCaseId, review);
+    this.tenants.set(tenant.tenantId, tenant);
   }
   async decide(review: OrganisationReviewCase, expectedVersion: number) {
     if (this.cases.get(review.reviewCaseId)?.version !== expectedVersion) throw new OrganisationReviewConflictError();
@@ -92,6 +100,24 @@ test("requires independent approval and persists only explicitly approved config
   assert.equal(approved.decisionBy, approver.actorId);
   assert.deepEqual(approved.approvedConfiguration, configuration);
   await assert.rejects(service.decide(approver, review.reviewCaseId, 1, "REJECTED", "Stale decision"), OrganisationReviewConflictError);
+});
+
+test("provisions a PROVISIONING tenant from the approved configuration", async () => {
+  const repository = new MemoryReviewRepository();
+  const service = new OrganisationReviewService(repository, () => new Date("2026-12-13T00:00:00.000Z"), () => "9".repeat(32));
+  const review = await service.submit(submitter, intake);
+  const approved = await service.decide(approver, review.reviewCaseId, 1, "APPROVED", "Approved", configuration);
+  const provisioner = { actorId: "mcs_tenant_operator", scopes: ["mcs.mis.tenants.manage"] };
+  const result = await service.provisionApproved(provisioner, review.reviewCaseId, approved.version);
+  assert.equal(result.tenant.tenantId, "tnt_" + "9".repeat(32));
+  assert.equal(result.tenant.status, "PROVISIONING");
+  assert.equal(result.tenant.region, configuration.region);
+  assert.equal(result.tenant.retentionDays, configuration.retentionDays);
+  assert.equal(result.tenant.storageLimitBytes, configuration.storageLimitBytes);
+  assert.equal(result.tenant.monthlyRequestLimit, configuration.monthlyRequestLimit);
+  assert.equal(result.review.status, "PROVISIONED");
+  assert.equal(result.review.tenantId, result.tenant.tenantId);
+  await assert.rejects(service.provisionApproved(provisioner, review.reviewCaseId, approved.version), OrganisationReviewConflictError);
 });
 
 test("allows an information-requested case to be resubmitted with a new version", async () => {
