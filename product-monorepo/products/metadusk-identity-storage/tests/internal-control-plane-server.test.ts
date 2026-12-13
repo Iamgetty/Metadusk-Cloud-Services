@@ -118,7 +118,7 @@ test("MCS tenant endpoint rejects unknown input fields", async (t) => {
   const service = new TenantControlPlaneService(new MemoryTenantRepository());
   const server = createMisInternalControlPlaneServer({
     tenants: service,
-    verifyMcsToken: async () => ({ sub: "mcs_operator_01", scope: "mcs.mis.tenants.manage" }),
+    verifyMcsToken: async () => ({ sub: "mcs_operator_01", scope: "mcs.mis.tenants.manage mcs.mis.tenants.provision.unreviewed" }),
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
