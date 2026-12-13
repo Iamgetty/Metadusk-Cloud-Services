@@ -115,6 +115,7 @@ test("writes encrypted Glacier object with tenant-hashed key and verifies by Hea
     tenantId: record.tenantId,
     identityId: record.identityId,
     recordId: record.recordId,
+    recordVersion: record.version,
     transitionId,
     destination: "S3_GLACIER_FLEXIBLE_RETRIEVAL",
   });
