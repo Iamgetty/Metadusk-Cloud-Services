@@ -65,3 +65,12 @@ Safety requirements:
 ## MCS tenant usage reporting
 
 The private MCS control plane exposes `GET /internal/v1/tenants/{tenantId}/usage?month=YYYY-MM` (month defaults to the current UTC month). It requires the dedicated `mcs.mis.usage.read` scope and returns an aggregate projection using strongly consistent per-item reads (not a transactional snapshot across all three items): tenant status, admitted request count, monthly request allowance/remaining amount, stored payload bytes, and storage allowance/remaining amount. Unlimited quotas are represented as `null` limits and `null` remaining values. The response contains no identity records, record contents or personal data. Successful report reads emit a `tenant.usage_read` MCS audit-forwarding event. This is a read-only operator reporting endpoint; it does not change counters, trigger reconciliation, or create billing events. Dashboarding, alert delivery and scheduled drift detection remain separate operational work.
+
+
+## Usage drift signal contract
+
+The private MCS monthly reconciliation response includes an explicit `status` of `IN_SYNC` or `DRIFT_DETECTED`, a `driftDetected` boolean and the signed difference between durable monthly usage events and the recorded request counter. A non-zero difference is an operator-attention signal; it is not a commercial billing adjustment and does not automatically repair the counter. Preview remains read-only. Repair still requires an explicit `apply: true`, a SUSPENDED tenant, the dedicated reconciliation scope and the existing conditional transaction.
+
+Persisted monthly counters are validated as non-negative safe integers. Malformed values fail closed rather than being coerced. Event counting is paginated and rejects values outside the supported integer range.
+
+This signal is currently returned synchronously to the authenticated MCS operator. It is not yet an outbound alert: no threshold policy, scheduler, notification destination, alert acknowledgement workflow or on-call routing has been approved or configured. MCS must approve those operational controls before automated alert delivery is added. The current audit-stream forwarding adapter handles durable reconciliation audit records; a drift-preview event is not persisted or forwarded automatically.
