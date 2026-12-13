@@ -111,9 +111,11 @@ test("private MCS control plane exposes usage reports only to usage-read operato
       };
     },
   });
+  const audit: string[] = [];
   const server = createMisInternalControlPlaneServer({
     tenants: {} as TenantControlPlaneService,
     usageReporting: service,
+    audit: async (event) => { audit.push(event.action); },
     verifyMcsToken: async (token) => ({
       sub: "mcs_usage_reader",
       scope: token === "reader" ? "mcs.mis.usage.read" : "mcs.mis.tenants.read",
@@ -134,4 +136,5 @@ test("private MCS control plane exposes usage reports only to usage-read operato
 
   const forbidden = await fetch(base, { headers: { authorization: "Bearer tenant-reader" } });
   assert.equal(forbidden.status, 403);
+  assert.deepEqual(audit, ["tenant.usage_read"]);
 });
