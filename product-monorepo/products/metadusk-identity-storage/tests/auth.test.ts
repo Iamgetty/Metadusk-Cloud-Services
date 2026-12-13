@@ -6,11 +6,11 @@ import type { JWTPayload } from "jose";
 test("maps trusted JWT tenant, subject and scopes into tenant context", () => {
   const context = tenantContextFromClaims({
     sub: "client_app_01",
-    tenant_id: "tenant_0001",
+    tenant_id: "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     scope: "mis.records.read mis.records.write",
   } as JWTPayload);
   assert.deepEqual(context, {
-    tenantId: "tenant_0001",
+    tenantId: "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     subjectId: "client_app_01",
     scopes: ["mis.records.read", "mis.records.write"],
   });
@@ -26,10 +26,10 @@ test("rejects tokens without a tenant claim", () => {
 test("requires bearer authorization and delegates cryptographic verification", async () => {
   const verify = async (token: string) => {
     assert.equal(token, "signed-test-token");
-    return { sub: "client_app_01", tenant_id: "tenant_0001", scope: "mis.records.read" } as JWTPayload;
+    return { sub: "client_app_01", tenant_id: "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", scope: "mis.records.read" } as JWTPayload;
   };
   const context = await authenticateBearer("Bearer signed-test-token", verify);
-  assert.equal(context.tenantId, "tenant_0001");
+  assert.equal(context.tenantId, "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
   await assert.rejects(authenticateBearer(undefined, verify), AuthenticationError);
 });
 
