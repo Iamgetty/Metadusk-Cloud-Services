@@ -7,14 +7,11 @@ import {
   type S3Client,
   type StorageClass,
 } from "@aws-sdk/client-s3";
-import type { LifecycleRecord } from "./storage-transition.js";
+import type { LifecycleRecord, StorageArchiveDestination, StorageTransitionRepository } from "./storage-transition.js";
 import { lifecycleRecordDigest } from "./storage-transition.js";
 import type { RestoreStorageClass } from "./storage-restore-ledger.js";
 
-export type MisGlacierStorageClass =
-  | "S3_GLACIER_INSTANT_RETRIEVAL"
-  | "S3_GLACIER_FLEXIBLE_RETRIEVAL"
-  | "S3_GLACIER_DEEP_ARCHIVE";
+export type MisGlacierStorageClass = StorageArchiveDestination;
 
 export type GlacierRestoreStatus = "NOT_REQUESTED" | "RESTORING" | "AVAILABLE";
 
@@ -64,7 +61,7 @@ function isPreconditionFailure(error: unknown): boolean {
  * The bucket must already enforce TLS, SSE-KMS, private access, versioning,
  * lifecycle/retention controls and least-privilege access through its policy.
  */
-export class S3GlacierArchiveObjectStore {
+export class S3GlacierArchiveObjectStore implements Pick<StorageTransitionRepository, "writeDestination" | "readDestination"> {
   constructor(
     private readonly client: S3Client,
     private readonly bucket: string,
@@ -142,6 +139,7 @@ export class S3GlacierArchiveObjectStore {
     readonly tenantId: string;
     readonly identityId: string;
     readonly recordId: string;
+    readonly recordVersion: number;
     readonly transitionId: string;
     readonly destination: MisGlacierStorageClass;
   }): Promise<{ readonly digest: string } | null> {
@@ -175,7 +173,7 @@ export class S3GlacierArchiveObjectStore {
         head.ServerSideEncryption !== "aws:kms" ||
         head.SSEKMSKeyId !== this.kmsKeyId ||
         !Number.isSafeInteger(Number(metadata["record-version"])) ||
-        Number(metadata["record-version"]) < 1 ||
+        Number(metadata["record-version"]) !== input.recordVersion ||
         !Number.isSafeInteger(head.ContentLength) || Number(head.ContentLength) < 1) {
       throw new Error("Archive object integrity metadata or storage configuration does not match.");
     }
