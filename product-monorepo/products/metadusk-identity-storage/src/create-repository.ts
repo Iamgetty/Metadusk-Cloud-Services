@@ -13,6 +13,7 @@ import { DynamoDbStorageRestoreLedger } from "./storage-restore-ledger.js";
 import { DynamoDbArchiveManifestRepository } from "./storage-archive-manifest.js";
 import { StorageRestoreService } from "./storage-restore-service.js";
 import { S3GlacierArchiveObjectStore } from "./s3-glacier-archive-store.js";
+import { DynamoDbStorageTransitionRepository } from "./dynamodb-storage-transition.js";
 import { DynamoDbStorageLifecycleInventory, type LifecyclePolicyMetadataResolver } from "./storage-lifecycle-inventory.js";
 import { DynamoDbTenantLifecycleStatusReader, StorageActivityBackfillService } from "./storage-activity-backfill.js";
 
@@ -117,4 +118,15 @@ export function createS3GlacierArchiveObjectStore() {
   }
   const region = process.env.AWS_REGION ?? "eu-north-1";
   return new S3GlacierArchiveObjectStore(new S3Client({ region }), bucket, kmsKeyId);
+}
+
+
+/**
+ * Creates the guarded source-side archival adapter. It writes and verifies S3
+ * destinations and atomically records the source transition plus manifest.
+ * Source payload cleanup remains blocked until API archive-read routing ships.
+ */
+export function createStorageTransitionRepository() {
+  const archive = createS3GlacierArchiveObjectStore();
+  return new DynamoDbStorageTransitionRepository(createDocumentClient(), requiredTableName(), archive);
 }
