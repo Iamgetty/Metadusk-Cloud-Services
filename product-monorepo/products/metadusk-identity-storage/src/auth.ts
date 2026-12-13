@@ -59,9 +59,10 @@ export async function authenticateBearer(
   verifyToken: TokenVerifier,
 ): Promise<AuthenticatedTenantContext> {
   const match = authorization?.match(/^Bearer\s+([^\s]+)$/i);
-  if (!match) throw new AuthenticationError();
+  const token = match?.[1];
+  if (!token) throw new AuthenticationError();
   try {
-    return tenantContextFromClaims(await verifyToken(match[1]));
+    return tenantContextFromClaims(await verifyToken(token));
   } catch (error) {
     if (error instanceof AuthenticationError) throw error;
     throw new AuthenticationError();
