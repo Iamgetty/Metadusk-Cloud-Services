@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { parse } from "yaml";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { GetCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
@@ -137,4 +139,26 @@ test("private MCS control plane exposes usage reports only to usage-read operato
   const forbidden = await fetch(base, { headers: { authorization: "Bearer tenant-reader" } });
   assert.equal(forbidden.status, 403);
   assert.deepEqual(audit, ["tenant.usage_read"]);
+});
+
+
+test("private MCS OpenAPI contract documents the usage report route and response schema", async () => {
+  const yaml = await readFile(new URL("../docs/MCS-INTERNAL-CONTROL-PLANE-OPENAPI.yaml", import.meta.url), "utf8");
+  const document = parse(yaml) as {
+    openapi?: string;
+    paths?: Record<string, { get?: {
+      operationId?: string;
+      description?: string;
+      responses?: Record<string, { content?: Record<string, { schema?: { properties?: Record<string, { $ref?: string }> } }> }>;
+    } }>;
+    components?: { schemas?: Record<string, unknown> };
+  };
+  assert.equal(document.openapi, "3.1.0");
+  const operation = document.paths?.["/internal/v1/tenants/{tenantId}/usage"]?.get;
+  assert.equal(operation?.operationId, "getTenantUsageReport");
+  assert.match(operation?.description ?? "", /mcs\.mis\.usage\.read/);
+  assert.ok(operation?.responses?.["200"]);
+  assert.ok(operation?.responses?.["403"]);
+  assert.ok(operation?.responses?.["503"]);
+  assert.ok(document.components?.schemas?.TenantUsageReport);
 });
