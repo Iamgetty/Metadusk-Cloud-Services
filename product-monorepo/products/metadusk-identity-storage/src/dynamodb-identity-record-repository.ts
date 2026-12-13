@@ -33,8 +33,11 @@ function customerRecord(item: Record<string, unknown>): IdentityRecord {
     PK: _pk, SK: _sk, entityType: _entityType,
     storageState, archiveRef: _archiveRef, archiveDigest: _archiveDigest,
     archiveTransitionId: _archiveTransitionId, archiveStorageClass: _archiveStorageClass,
-    archiveMarkedAt: _archiveMarkedAt, warmTransitionId: _warmTransitionId,
-    warmDigest: _warmDigest, warmMarkedAt: _warmMarkedAt,
+    archiveMarkedAt: _archiveMarkedAt, archiveCleanedAt: _archiveCleanedAt,
+    warmTransitionId: _warmTransitionId, warmDigest: _warmDigest, warmMarkedAt: _warmMarkedAt,
+    rehydratedFromWarmTransitionId: _rehydratedFromWarmTransitionId,
+    rehydratedFromArchiveTransitionId: _rehydratedFromArchiveTransitionId,
+    rehydratedAt: _rehydratedAt, storageStatus: _storageStatus,
     ...record
   } = item;
   return {
