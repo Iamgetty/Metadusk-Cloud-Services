@@ -27,7 +27,20 @@ Stored metadata includes opaque tenant ID, display name, selected AWS region, re
 
 Every update uses an expected version and a DynamoDB conditional write. A stale or invalid transition fails closed.
 
-## Current delivery boundary
-The service and DynamoDB adapter are implemented as internal modules with automated tests. They are not wired to an HTTP admin route because the MCS internal authentication contract and operator provisioning mechanism have not yet been approved. Do not expose these methods to the public MIS API or accept a caller-provided actor ID.
+## Internal MCS HTTP control plane
 
-Before production use, MCS must define its internal workload identity, operator authorization, audit retention, tenant onboarding review, residency approval, quota assignment and deletion workflow. No AWS resources are created by this implementation.
+The implementation now includes a separate, explicitly constructed internal HTTP server in `src/internal-control-plane-server.ts`. It is not mounted on the customer API listener and is not auto-started. Its factory is `createInternalControlPlaneServer()`.
+
+Routes:
+- `POST /internal/v1/tenants` — provision a tenant in `PROVISIONING`.
+- `GET /internal/v1/tenants/{tenantId}` — read tenant metadata.
+- `PATCH /internal/v1/tenants/{tenantId}/status` — version-checked lifecycle transition.
+
+Every route requires a signed MCS JWT with `mcs.mis.tenants.manage`. MCS authentication uses a separate remote JWKS, issuer and audience configuration:
+- `MIS_MCS_JWKS_URL`
+- `MIS_MCS_JWT_ISSUER`
+- `MIS_MCS_JWT_AUDIENCE`
+
+The actor ID is derived from the verified JWT `sub`; caller-supplied actor/tenant IDs and unknown request fields are rejected. The control-plane server supports an audit callback, but production audit delivery/retention must be supplied by MCS. The server factory is intentionally separate and must be deployed only behind private networking; do not expose it on the public customer API listener.
+
+This completes the MIS-side operator API boundary, not the MCS identity-provider integration. MCS must still issue/configure the dedicated token audience and scope, attach private network controls and define the organisation review, residency approval, quota assignment, support hand-off and deletion workflow. Client application registration and credential issuance remain with DII or another approved issuer. No AWS resources are created by this implementation.
