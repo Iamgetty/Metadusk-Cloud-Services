@@ -182,6 +182,7 @@ test("private MCS HTTP routes authenticate review intake and enforce independent
     verifyMcsToken: async (token) => {
       if (token === "intake") return { sub: submitter.actorId, scope: "mcs.mis.organisations.review" };
       if (token === "approver") return { sub: approver.actorId, scope: "mcs.mis.organisations.approve" };
+      if (token === "provision") return { sub: "mcs_tenant_operator", scope: "mcs.mis.tenants.manage" };
       throw new Error("invalid token");
     },
   });
@@ -210,4 +211,14 @@ test("private MCS HTTP routes authenticate review intake and enforce independent
   });
   assert.equal(decision.status, 200);
   assert.equal((await decision.json() as { review: OrganisationReviewCase }).review.status, "APPROVED");
+  const provisioned = await fetch(`${base}/${review.reviewCaseId}/provision`, {
+    method: "POST",
+    headers: { authorization: "Bearer provision", "content-type": "application/json" },
+    body: JSON.stringify({ expectedVersion: 2 }),
+  });
+  assert.equal(provisioned.status, 201);
+  const result = await provisioned.json() as { review: OrganisationReviewCase; tenant: { status: string; region: string } };
+  assert.equal(result.review.status, "PROVISIONED");
+  assert.equal(result.tenant.status, "PROVISIONING");
+  assert.equal(result.tenant.region, configuration.region);
 });
