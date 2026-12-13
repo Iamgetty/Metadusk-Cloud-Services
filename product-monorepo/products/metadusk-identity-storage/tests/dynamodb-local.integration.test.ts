@@ -1,0 +1,115 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import {
+  CreateTableCommand,
+  DeleteTableCommand,
+  DynamoDBClient,
+  waitUntilTableExists,
+} from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDbIdentityRecordRepository, RecordTransitionInProgressError } from "../src/dynamodb-identity-record-repository.js";
+import { DynamoDbUsageRepository, IdempotencyConflictError } from "../src/usage-metering.js";
+import { DynamoDbWarmStorageMover } from "../src/dynamodb-warm-storage.js";
+import type { IdentityRecord } from "../src/types.js";
+
+const endpoint = process.env.MIS_DYNAMODB_LOCAL_ENDPOINT;
+
+test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and warm reads", {
+  skip: !endpoint,
+}, async (t) => {
+  const client = new DynamoDBClient({
+    region: "us-east-1",
+    endpoint,
+    credentials: { accessKeyId: "local", secretAccessKey: "local" },
+  });
+  const document = DynamoDBDocumentClient.from(client, {
+    marshallOptions: { removeUndefinedValues: true },
+  });
+  const suffix = randomUUID().replace(/-/g, "").slice(0, 16);
+  const hotTable = `mis-hot-${suffix}`;
+  const warmTable = `mis-warm-${suffix}`;
+  const tenantId = `tnt_${"a".repeat(32)}`;
+  const identityId = "identity_0001";
+  const recordId = "record_0001";
+
+  async function createTable(TableName: string) {
+    await client.send(new CreateTableCommand({
+      TableName,
+      BillingMode: "PAY_PER_REQUEST",
+      AttributeDefinitions: [
+        { AttributeName: "PK", AttributeType: "S" },
+        { AttributeName: "SK", AttributeType: "S" },
+      ],
+      KeySchema: [
+        { AttributeName: "PK", KeyType: "HASH" },
+        { AttributeName: "SK", KeyType: "RANGE" },
+      ],
+    }));
+    await waitUntilTableExists({ client, maxWaitTime: 20 }, { TableName });
+  }
+  await createTable(hotTable);
+  await createTable(warmTable);
+  t.after(async () => {
+    await Promise.all([hotTable, warmTable].map(async (TableName) => {
+      try { await client.send(new DeleteTableCommand({ TableName })); } catch { /* already removed */ }
+    }));
+    client.destroy();
+  });
+
+  await document.send(new PutCommand({
+    TableName: hotTable,
+    Item: {
+      PK: `TENANT#${tenantId}`, SK: "METADATA", entityType: "MIS_TENANT",
+      tenantId, displayName: "Local Integration Tenant", region: "us-east-1",
+      retentionDays: 365, storageLimitBytes: 100_000, monthlyRequestLimit: 100,
+      status: "ACTIVE", version: 1,
+    },
+  }));
+
+  const records = new DynamoDbIdentityRecordRepository(document, hotTable);
+  const usage = new DynamoDbUsageRepository(document, hotTable);
+  const record: IdentityRecord = {
+    tenantId, identityId, recordId, recordType: "CONTACT_PROFILE", schemaVersion: 1,
+    version: 1, data: { displayName: "Hot payload" },
+    createdAt: "2026-12-13T00:00:00.000Z", updatedAt: "2026-12-13T00:00:00.000Z",
+  };
+  await records.put({ tenantId, identityId, record });
+  assert.equal((await records.get({ tenantId, identityId, recordId }))?.storageStatus, "HOT");
+
+  const updated: IdentityRecord = {
+    ...record, version: 2, data: { displayName: "Updated hot payload" },
+    updatedAt: "2026-12-13T00:01:00.000Z",
+  };
+  await records.put({ tenantId, identityId, record: updated, expectedVersion: 1 });
+  assert.equal((await records.get({ tenantId, identityId, recordId }))?.version, 2);
+
+  const event = {
+    eventId: "event_local_0001", tenantId, operation: "record.update" as const,
+    occurredAt: "2026-12-13T00:01:00.000Z", storageDeltaBytes: 0,
+    requestFingerprint: "a".repeat(64),
+  };
+  assert.equal(await usage.admit(event), "admitted");
+  assert.equal(await usage.admit(event), "duplicate");
+  await assert.rejects(usage.admit({ ...event, requestFingerprint: "b".repeat(64) }), IdempotencyConflictError);
+  assert.equal((await usage.get(tenantId, "2026-12")).successfulRequests, 1);
+
+  const mover = new DynamoDbWarmStorageMover(document, hotTable, warmTable);
+  assert.equal(await mover.moveToWarm({
+    tenantId, identityId, recordId, expectedVersion: 2, transitionId: "warm_transition_local_01",
+  }), "MOVED");
+
+  const tieredRecords = new DynamoDbIdentityRecordRepository(document, hotTable, warmTable);
+  const warmRead = await tieredRecords.get({ tenantId, identityId, recordId });
+  assert.equal(warmRead?.storageStatus, "WARM");
+  assert.deepEqual(warmRead?.data, { displayName: "Updated hot payload" });
+  const page = await tieredRecords.list({ tenantId, identityId, limit: 10 });
+  assert.equal(page.items.length, 1);
+  assert.equal(page.items[0]?.storageStatus, "WARM");
+
+  await assert.rejects(
+    tieredRecords.put({ tenantId, identityId, record: { ...updated, version: 3 }, expectedVersion: 2 }),
+    RecordTransitionInProgressError,
+  );
+  assert.equal((await usage.get(tenantId, "2026-12")).storageBytes, Buffer.byteLength(JSON.stringify(updated.data), "utf8"));
+});
