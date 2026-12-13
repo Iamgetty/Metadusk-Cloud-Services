@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { S3GlacierArchiveObjectStore } from "./s3-glacier-archive-store.js";
 import { lifecycleRecordDigest, type LifecycleRecord } from "./storage-transition.js";
 import type { DynamoDbStorageRestoreLedger, RestoreOperation } from "./storage-restore-ledger.js";
@@ -52,7 +53,7 @@ export class StorageRestoreWorker {
       retrySeconds: options.retrySeconds ?? 60,
       maxAttempts: options.maxAttempts ?? 12,
       now: options.now ?? (() => new Date()),
-      createLeaseId: options.createLeaseId ?? (() => crypto.randomUUID()),
+      createLeaseId: options.createLeaseId ?? (() => randomUUID()),
     };
     if (!Number.isSafeInteger(this.options.leaseSeconds) || this.options.leaseSeconds < 1 || this.options.leaseSeconds > 3600 ||
         !Number.isSafeInteger(this.options.pollSeconds) || this.options.pollSeconds < 5 ||
