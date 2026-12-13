@@ -12,6 +12,7 @@ import { DynamoDbIdentityRecordRepository } from "../src/dynamodb-identity-recor
 import { DynamoDbTenantMetadataRepository, TenantControlPlaneService } from "../src/tenant-control-plane.js";
 import { DynamoDbUsageReconciliationRepository, UsageReconciliationService } from "../src/usage-reconciliation.js";
 import { DynamoDbUsageRepository, IdempotencyConflictError } from "../src/usage-metering.js";
+import { DynamoDbUsageOutboxRepository, UsageDeadLetterReplayService } from "../src/usage-outbox.js";
 import { DynamoDbTenantRateLimiter, TenantRateLimitExceededError } from "../src/distributed-rate-limit.js";
 import { DynamoDbWarmStorageMover } from "../src/dynamodb-warm-storage.js";
 import { DynamoDbArchiveManifestRepository } from "../src/storage-archive-manifest.js";
@@ -109,6 +110,46 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
   await assert.rejects(usage.admit({ ...event, requestFingerprint: "b".repeat(64) }), IdempotencyConflictError);
 
   assert.equal((await usage.get(tenantId, "2026-12")).successfulRequests, 1);
+
+  const deadLetterKey = { PK: `TENANT#${tenantId}`, SK: "USAGE_EVENT#event_local_0001" };
+  await document.send(new UpdateCommand({
+    TableName: hotTable,
+    Key: deadLetterKey,
+    UpdateExpression: "SET deliveryStatus = :dead, attempts = :attempts",
+    ExpressionAttributeValues: { ":dead": "DEAD_LETTER", ":attempts": 12 },
+  }));
+  const deadLetterReplay = new UsageDeadLetterReplayService(
+    new DynamoDbUsageOutboxRepository(document, hotTable),
+  );
+  const mcsReplayOperator = {
+    actorId: "mcs_usage_reviewer",
+    scopes: ["mcs.mis.usage.deadletter.replay"],
+  };
+  assert.deepEqual(
+    await deadLetterReplay.replay(mcsReplayOperator, tenantId, "event_local_0001"),
+    { replayed: true },
+  );
+  const replayedEvent = await document.send(new GetCommand({
+    TableName: hotTable, Key: deadLetterKey, ConsistentRead: true,
+  }));
+  assert.equal(replayedEvent.Item?.deliveryStatus, "PENDING");
+  assert.equal(replayedEvent.Item?.attempts, 0);
+  assert.equal(replayedEvent.Item?.replayCount, 1);
+  const replayAudit = await document.send(new QueryCommand({
+    TableName: hotTable,
+    KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+    ExpressionAttributeValues: {
+      ":pk": `TENANT#${tenantId}`,
+      ":prefix": "USAGE_DEAD_LETTER_REPLAY#event_local_0001#",
+    },
+    ConsistentRead: true,
+  }));
+  assert.equal(replayAudit.Items?.length, 1);
+  assert.equal(replayAudit.Items?.[0]?.replayedBy, "mcs_usage_reviewer");
+  await assert.rejects(
+    deadLetterReplay.replay({ actorId: "unauthorized", scopes: [] }, tenantId, "event_local_0001"),
+    /scope is required/,
+  );
 
   const rateLimiter = new DynamoDbTenantRateLimiter(document, hotTable);
   const rateWindow = new Date("2026-12-13T00:05:00.000Z");
