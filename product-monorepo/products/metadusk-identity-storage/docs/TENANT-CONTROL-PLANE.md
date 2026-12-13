@@ -32,7 +32,7 @@ Every update uses an expected version and a DynamoDB conditional write. A stale 
 The implementation now includes a separate, explicitly constructed internal HTTP server in `src/internal-control-plane-server.ts`. It is not mounted on the customer API listener and is not auto-started. Its factory is `createInternalControlPlaneServer()`.
 
 Routes:
-- `POST /internal/v1/tenants` — provision a tenant in `PROVISIONING`.
+- `POST /internal/v1/tenants` — exceptional direct provisioning in `PROVISIONING`; requires both `mcs.mis.tenants.manage` and `mcs.mis.tenants.provision.unreviewed`. Normal onboarding must use the approved organisation-review route.
 - `GET /internal/v1/tenants/{tenantId}` — read tenant metadata.
 - `PATCH /internal/v1/tenants/{tenantId}/status` — version-checked lifecycle transition. Moving a tenant from PROVISIONING to ACTIVE additionally requires `mcs.mis.tenants.approve` and a different operator from the creator.
 
