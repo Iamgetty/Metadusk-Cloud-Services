@@ -2,15 +2,16 @@
 
 **Owner:** MCS platform/usage operations (downstream owner and service to be confirmed).  
 **Producer:** MIS usage outbox worker.  
-**Status:** contract defined; no sink endpoint, queue, scheduler or billing integration is configured.
+**Status:** generic HTTPS adapter and delivery contract implemented; no sink endpoint, queue, scheduler or billing integration is configured.
 
 ## Delivery semantics
 
 - Delivery is **at least once**, not exactly once.
 - The sink must deduplicate using the composite key `(tenantId, eventId)`. Request IDs are tenant-scoped; eventId alone is not globally unique.
+- The HTTP adapter sends the same composite key as `Idempotency-Key: <tenantId>:<eventId>`.
 - The sink must commit its idempotency record and event effect atomically. A repeated event with the same composite key must be acknowledged without applying its effect twice.
 - The sink must acknowledge only after durable acceptance. A lost acknowledgement may cause redelivery.
-- A poison event eventually enters the MIS `DEAD_LETTER` state after the configured attempt limit; MCS must own alerting, review and replay decisions.
+- Non-2xx responses and network/timeout errors are returned to the outbox worker as retryable failures. A poison event eventually enters the MIS `DEAD_LETTER` state after the configured attempt limit; MCS must own alerting, review and replay decisions.
 
 ## Event schema
 
@@ -34,7 +35,8 @@ The sink does **not** receive the internal request fingerprint, raw request ID h
 - MCS supplies a verified tenant inventory (bounded to 1–100 unique tenant IDs per run). MIS does not enumerate tenants itself.
 - Each event is conditionally leased before delivery. Expired PROCESSING leases can be reclaimed.
 - Successful sink acknowledgement is followed by a conditional DELIVERED update. Failures receive bounded exponential retry; after the configured maximum they become DEAD_LETTER.
-- The API process does not start the worker. An approved MCS scheduler/operator invokes the explicit runner factory.
+- The API process does not start the worker. An approved MCS scheduler/operator invokes `createMcsUsageOutboxRunner()`.
+- The HTTP adapter requires `MIS_USAGE_SINK_URL` (HTTPS only) and `MIS_USAGE_SINK_TOKEN` (runtime-injected secret); redirects are rejected, request timeout is bounded, and error messages never include response bodies.
 
 ## Security and privacy
 
@@ -43,7 +45,7 @@ The sink must authenticate the MIS workload using a dedicated service identity, 
 ## Decisions required before production
 
 - MCS owning service/endpoint or queue and its account/region.
-- Authentication method and least-privilege IAM/service identity.
+- Authentication method and least-privilege IAM/service identity. Current adapter uses a bearer token supplied by runtime secret injection; prefer workload identity if the MCS endpoint supports it.
 - Durable event retention and data residency.
 - Scheduler cadence, concurrency, batch size and retry/poison-event policy.
 - Dead-letter alerting, operator ownership and replay procedure.
