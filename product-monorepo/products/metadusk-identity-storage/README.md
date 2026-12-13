@@ -18,7 +18,7 @@ MIS is a managed, multi-tenant storage product for approved identity-related rec
 
 ## Client delivery
 
-See [the MIS Product Roadmap](ROADMAP.md) for the phased delivery plan and implementation status. See [Client Integration Guide](docs/CLIENT-INTEGRATION-GUIDE.md) for integration. The intended customer journey is organisation onboarding, tenant provisioning, server-side application registration, machine-to-machine authentication, API-based record operations, and usage/support management.
+See [the MIS Product Roadmap](ROADMAP.md) for the phased delivery plan and implementation status. See [Client Integration Guide](docs/CLIENT-INTEGRATION-GUIDE.md) for integration and [Storage Lifecycle and Archival](docs/STORAGE-LIFECYCLE-AND-ARCHIVAL.md) for the approved hot/warm/cold storage architecture. The intended customer journey is organisation onboarding, tenant provisioning, server-side application registration, machine-to-machine authentication, API-based record operations, and usage/support management.
 
 Tenant identity must be derived from validated server-side authentication context. A client-supplied tenant ID is never authoritative. Clients cannot access the underlying table directly.
 
@@ -53,4 +53,9 @@ Implement and verify authentication issuance/rotation, tenant provisioning, API 
 
 
 ## Usage metering
-Usage event and aggregate primitives are implemented in `src/usage-metering.ts`; successful public API operations emit best-effort usage events. Storage-byte quotas are enforced atomically with record mutations. Monthly request quotas remain reporting-only until durable event delivery and atomic request admission are implemented. See `docs/USAGE-METERING-AND-QUOTAS.md` and `ROADMAP.md`.
+Atomic monthly request admission, storage-byte quota enforcement and a leased usage-outbox worker primitive are implemented on the open MIS implementation branch. The worker still requires an approved downstream sink, scheduler and trusted tenant inventory. Duplicate request IDs are rejected; response replay is not implemented. See `docs/USAGE-METERING-AND-QUOTAS.md` and `ROADMAP.md`.
+
+
+## Tiered storage direction
+
+MIS uses DynamoDB Standard for hot operational records, a separate DynamoDB Standard-IA table for warm records, and Amazon S3 Glacier for cold archival. DynamoDB table class applies to an entire table, so Standard and Standard-IA cannot be mixed per item in the same table. Lifecycle policy evaluation is implemented, but data movement, restoration and AWS infrastructure are not. See `docs/STORAGE-LIFECYCLE-AND-ARCHIVAL.md`.
