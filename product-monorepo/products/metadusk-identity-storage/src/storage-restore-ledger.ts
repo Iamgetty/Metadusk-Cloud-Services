@@ -19,6 +19,7 @@ export interface RestoreOperationInput {
   readonly recordVersion: number;
   readonly archiveRef: string;
   readonly transitionId: string;
+  readonly digest: string;
   readonly storageClass: RestoreStorageClass;
   readonly requestedBy: string;
   readonly requestId: string;
@@ -59,6 +60,7 @@ function sameRequest(operation: RestoreOperation, input: RestoreOperationInput):
     operation.recordVersion === input.recordVersion &&
     operation.archiveRef === input.archiveRef &&
     operation.transitionId === input.transitionId &&
+    operation.digest === input.digest &&
     operation.storageClass === input.storageClass &&
     operation.requestedBy === input.requestedBy &&
     operation.requestId === input.requestId &&
@@ -301,6 +303,7 @@ export class DynamoDbStorageRestoreLedger {
       recordId: input.recordId,
       archiveRef: input.archiveRef,
       transitionId: input.transitionId,
+      digest: input.digest,
       requestedBy: input.requestedBy,
       requestId: input.requestId,
     })) {
