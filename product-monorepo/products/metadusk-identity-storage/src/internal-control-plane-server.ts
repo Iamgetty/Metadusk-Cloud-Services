@@ -1,0 +1,143 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { authenticateMcsBearer, AuthenticationError, type TokenVerifier } from "./auth.js";
+import {
+  TenantAuthorizationError,
+  TenantConflictError,
+  TenantControlPlaneService,
+  TenantNotFoundError,
+  type ProvisionTenantInput,
+  type TenantStatus,
+} from "./tenant-control-plane.js";
+
+const MAX_BODY_BYTES = 16 * 1024;
+const TENANT_ID = /^tnt_[A-Za-z0-9_-]{16,80}$/;
+
+function respond(response: ServerResponse, status: number, body: unknown): void {
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  response.end(JSON.stringify(body));
+}
+
+async function readBody(request: IncomingMessage): Promise<unknown> {
+  const contentType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+  if (contentType !== "application/json") throw Object.assign(new Error("Content-Type must be application/json."), { statusCode: 400 });
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += bytes.length;
+    if (size > MAX_BODY_BYTES) throw Object.assign(new Error("Request body too large."), { statusCode: 413 });
+    chunks.push(bytes);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw Object.assign(new Error("Request body must be valid JSON."), { statusCode: 400 });
+  }
+}
+
+function exactObject(value: unknown, allowed: readonly string[]): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw Object.assign(new Error("Request body must be an object."), { statusCode: 400 });
+  }
+  const object = value as Record<string, unknown>;
+  if (Object.keys(object).some((key) => !allowed.includes(key))) {
+    throw Object.assign(new Error("Request body contains unsupported fields."), { statusCode: 400 });
+  }
+  return object;
+}
+
+function statusFor(error: unknown): number {
+  if (error instanceof AuthenticationError || error instanceof TenantAuthorizationError) return 403;
+  if (error instanceof TenantNotFoundError) return 404;
+  if (error instanceof TenantConflictError) return 409;
+  if (error && typeof error === "object" && "statusCode" in error && typeof error.statusCode === "number") return error.statusCode;
+  if (error instanceof Error && /must |is invalid|between /.test(error.message)) return 400;
+  return 500;
+}
+
+/**
+ * Separate MCS-only control-plane listener. Do not mount this server on the
+ * customer API listener. Deploy it behind private networking and MCS workload
+ * identity; the verifier uses a distinct issuer/audience/JWKS configuration.
+ */
+export function createMisInternalControlPlaneServer(options: {
+  readonly tenants: TenantControlPlaneService;
+  readonly verifyMcsToken: TokenVerifier;
+  readonly audit?: (event: {
+    readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed";
+    readonly actorId: string;
+    readonly tenantId: string;
+    readonly timestamp: string;
+  }) => Promise<void>;
+}): Server {
+  return createServer(async (request, response) => {
+    try {
+      const context = await authenticateMcsBearer(request.headers.authorization, options.verifyMcsToken);
+      const url = new URL(request.url ?? "/", "http://mis.internal");
+      if (request.method === "POST" && url.pathname === "/internal/v1/tenants") {
+        const body = exactObject(await readBody(request), [
+          "displayName", "region", "retentionDays", "storageLimitBytes", "monthlyRequestLimit",
+        ]) as unknown as ProvisionTenantInput;
+        const tenant = await options.tenants.provision(context, body);
+        await options.audit?.({
+          action: "tenant.provisioned", actorId: context.actorId,
+          tenantId: tenant.tenantId, timestamp: new Date().toISOString(),
+        });
+        response.setHeader("location", "/internal/v1/tenants/" + encodeURIComponent(tenant.tenantId));
+        respond(response, 201, { tenant });
+        return;
+      }
+
+      const statusMatch = url.pathname.match(/^\/internal\/v1\/tenants\/([^/]+)\/status$/);
+      if (request.method === "PATCH" && statusMatch) {
+        const tenantId = decodeURIComponent(statusMatch[1] ?? "");
+        if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
+        const body = exactObject(await readBody(request), ["status", "expectedVersion"]);
+        const statuses: readonly TenantStatus[] = ["ACTIVE", "SUSPENDED", "DELETION_PENDING", "DELETED"];
+        if (typeof body.status !== "string" || !statuses.includes(body.status as TenantStatus) ||
+            !Number.isSafeInteger(body.expectedVersion) || Number(body.expectedVersion) < 1) {
+          throw Object.assign(new Error("status and positive expectedVersion are required."), { statusCode: 400 });
+        }
+        const tenant = await options.tenants.transition(context, tenantId, body.status as TenantStatus, Number(body.expectedVersion));
+        await options.audit?.({
+          action: "tenant.status_changed", actorId: context.actorId,
+          tenantId, timestamp: new Date().toISOString(),
+        });
+        respond(response, 200, { tenant });
+        return;
+      }
+
+      const tenantMatch = url.pathname.match(/^\/internal\/v1\/tenants\/([^/]+)$/);
+      if (request.method === "GET" && tenantMatch) {
+        const tenantId = decodeURIComponent(tenantMatch[1] ?? "");
+        if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
+        const tenant = await options.tenants.get(context, tenantId);
+        await options.audit?.({
+          action: "tenant.read", actorId: context.actorId,
+          tenantId, timestamp: new Date().toISOString(),
+        });
+        respond(response, 200, { tenant });
+        return;
+      }
+
+      respond(response, 404, { error: "not_found" });
+    } catch (error) {
+      const status = statusFor(error);
+      if (status >= 500) {
+        process.stderr.write(JSON.stringify({
+          level: "error", component: "mis-internal-control-plane",
+          error: error instanceof Error ? error.message : "unknown",
+        }) + "\n");
+      }
+      respond(response, status, {
+        error: status === 403 ? "forbidden" : status === 404 ? "not_found" :
+          status === 409 ? "tenant_conflict" : status === 413 ? "payload_too_large" :
+          status === 400 ? "invalid_request" : "internal_error",
+      });
+    }
+  });
+}
