@@ -85,7 +85,7 @@ test("apply replaces the aggregate only in a suspended-tenant conditional transa
   assert.equal(transaction.input.TransactItems?.length, 2);
   const condition = transaction.input.TransactItems?.find((item) => "ConditionCheck" in item);
   assert.ok(condition && "ConditionCheck" in condition);
-  assert.match(condition.ConditionCheck?.ConditionExpression ?? "", /SUSPENDED/);
+  assert.equal(condition.ConditionCheck?.ExpressionAttributeValues?.[":suspended"], "SUSPENDED");
   const aggregate = transaction.input.TransactItems?.find((item) => "Put" in item && item.Put?.Item?.SK === "USAGE#STORAGE");
   assert.ok(aggregate && "Put" in aggregate);
   assert.equal(aggregate.Put?.Item?.storageBytes, result.calculatedStorageBytes);
