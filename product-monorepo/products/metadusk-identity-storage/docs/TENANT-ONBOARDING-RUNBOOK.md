@@ -38,9 +38,9 @@ The approver must use a different MCS identity from the provisioning actor and h
 
 ## 4. DII application registration
 
-After activation, use the DII integration workflow to register the customer's machine application and bind it to the MIS tenant. DII—not MIS—issues, delivers, rotates and revokes credentials. See [DII Machine Identity Integration Contract](DII-MACHINE-IDENTITY-INTEGRATION.md).
+After activation, MIVC DII records the organisation/application relationship, binds the application to the MIS tenant and defines allowed scopes. MAS or an approved customer OIDC issuer handles authentication credentials, token issuance, rotation and revocation, subject to the approved DII/MAS integration contract. MIS only verifies tokens. See [DII/MAS Machine Identity Integration Contract](DII-MACHINE-IDENTITY-INTEGRATION.md).
 
-Do not send credentials through MIS, store them in tenant metadata or add them to support tickets.
+Do not send credentials through MIS, store them in tenant metadata or add them to support tickets. Do not integrate with a DII/MAS endpoint until the cross-division ownership ADR and non-production contract tests are approved.
 
 ## 5. Customer hand-off
 
