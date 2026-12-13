@@ -26,7 +26,7 @@ The persisted `PENDING` usage event is the durable outbox/ledger record. The mon
 - Current stored record payload bytes: `PK=TENANT#<tenant-id>`, `SK=USAGE#STORAGE`.
 - Durable usage/outbox event: `PK=TENANT#<tenant-id>`, `SK=USAGE_EVENT#<request-id>`.
 
-Usage events contain tenant ID, operation name, timestamp, request ID, UTC month, delivery status and storage byte delta only. They must never contain identity record payloads, document contents, email addresses, phone numbers, government identifiers, tokens or credentials.
+Internal usage events contain tenant ID, operation name, timestamp, request ID, UTC month, delivery status, storage byte delta and an internal SHA-256 request fingerprint used only for idempotency conflict detection. The downstream sink receives a deliberately smaller projection: tenant ID, event ID, operation, timestamp, UTC month and storage byte delta. The request fingerprint, worker attempts/leases, identity record payloads, document contents, email addresses, phone numbers, government identifiers, tokens and credentials are never sent to the sink.
 
 ## Storage accounting and quotas
 
