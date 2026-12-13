@@ -26,6 +26,11 @@ export interface IdentityRecord {
   readonly updatedAt: string;
 }
 
+export interface IdentityRecordPage {
+  readonly items: readonly IdentityRecord[];
+  readonly nextCursor: string | null;
+}
+
 export interface PutRecordCommand {
   readonly tenantId: string;
   readonly identityId: string;
@@ -40,6 +45,12 @@ export interface IdentityRecordRepository {
     readonly identityId: string;
     readonly recordId: string;
   }): Promise<IdentityRecord | null>;
+  list(input: {
+    readonly tenantId: string;
+    readonly identityId: string;
+    readonly limit: number;
+    readonly cursor?: string;
+  }): Promise<IdentityRecordPage>;
   delete(input: {
     readonly tenantId: string;
     readonly identityId: string;
