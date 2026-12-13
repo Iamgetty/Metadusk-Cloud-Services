@@ -115,7 +115,7 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
     }));
     if (!result.Item || result.Item.entityType !== "IDENTITY_RECORD") return null;
     const item = result.Item as StoredRecord;
-    if (!item.data || item.tenantId !== input.tenantId ||
+    if (item.tenantId !== input.tenantId ||
         item.identityId !== input.identityId || item.recordId !== input.recordId) return null;
     const {
       PK: _pk, SK: _sk, entityType: _entityType,
@@ -123,6 +123,16 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
       archiveDigest: _archiveDigest, archiveTransitionId: _archiveTransitionId,
       ...record
     } = result.Item;
+    if (item.storageState === "ARCHIVED") {
+      return {
+        record: { ...record, data: {} } as LifecycleRecord,
+        state: "TRANSITIONED",
+        ...(item.archiveRef === undefined ? {} : { destinationRef: item.archiveRef }),
+        ...(item.archiveDigest === undefined ? {} : { digest: item.archiveDigest }),
+        ...(item.archiveTransitionId === undefined ? {} : { transitionId: item.archiveTransitionId }),
+      };
+    }
+    if (!item.data) return null;
     const lifecycleRecord = record as LifecycleRecord;
     if (item.storageState === "ARCHIVE_PENDING_CLEANUP") {
       return {
@@ -222,8 +232,9 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
                 digest: input.digest,
                 createdAt: timestamp,
               },
-              ConditionExpression: "attribute_not_exists(PK) OR transitionId = :transitionId",
-              ExpressionAttributeValues: { ":transitionId": input.transitionId },
+              ConditionExpression: "attribute_not_exists(PK) OR transitionId = :transitionId OR #state = :rehydrated",
+              ExpressionAttributeNames: { "#state": "state" },
+              ExpressionAttributeValues: { ":transitionId": input.transitionId, ":rehydrated": "REHYDRATED" },
             },
           },
         ],
