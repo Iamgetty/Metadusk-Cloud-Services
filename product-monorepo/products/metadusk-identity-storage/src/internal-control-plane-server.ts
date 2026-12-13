@@ -102,6 +102,8 @@ export function createMisInternalControlPlaneServer(options: {
   readonly tenants: TenantControlPlaneService;
   readonly verifyMcsToken: TokenVerifier;
   readonly lifecyclePolicies?: DynamoDbLifecyclePolicyControlPlane;
+  readonly usageDeadLetters?: UsageDeadLetterReplayService;
+  readonly usageReconciliation?: UsageReconciliationService;
   readonly audit?: (event: {
     readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read";
     readonly actorId: string;
@@ -124,6 +126,37 @@ export function createMisInternalControlPlaneServer(options: {
         });
         response.setHeader("location", "/internal/v1/tenants/" + encodeURIComponent(tenant.tenantId));
         respond(response, 201, { tenant });
+        return;
+      }
+
+      const usageReplayMatch = url.pathname.match(/^\/internal\/v1\/tenants\/([^/]+)\/usage-events\/([A-Za-z0-9_-]{12,128})\/replay$/);
+      if (request.method === "POST" && usageReplayMatch) {
+        if (!options.usageDeadLetters) {
+          respond(response, 503, { error: "usage_dead_letter_replay_unavailable" });
+          return;
+        }
+        const tenantId = decodeURIComponent(usageReplayMatch[1] ?? "");
+        const eventId = decodeURIComponent(usageReplayMatch[2] ?? "");
+        if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
+        const result = await options.usageDeadLetters.replay(context, tenantId, eventId);
+        respond(response, result.replayed ? 202 : 409, result);
+        return;
+      }
+
+      const usageReconcileMatch = url.pathname.match(/^\/internal\/v1\/tenants\/([^/]+)\/usage\/reconcile$/);
+      if (request.method === "POST" && usageReconcileMatch) {
+        if (!options.usageReconciliation) {
+          respond(response, 503, { error: "usage_reconciliation_unavailable" });
+          return;
+        }
+        const tenantId = decodeURIComponent(usageReconcileMatch[1] ?? "");
+        if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
+        const body = exactObject(await readBody(request), ["month", "apply"]);
+        if (typeof body.month !== "string" || (body.apply !== undefined && typeof body.apply !== "boolean")) {
+          throw Object.assign(new Error("month and optional boolean apply are required."), { statusCode: 400 });
+        }
+        const result = await options.usageReconciliation.reconcileTenant(context, tenantId, body.month, body.apply === true);
+        respond(response, 200, result);
         return;
       }
 
