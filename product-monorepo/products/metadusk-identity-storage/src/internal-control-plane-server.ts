@@ -90,13 +90,13 @@ function statusFor(error: unknown): number {
  */
 async function emitAudit(options: {
   readonly audit?: (event: {
-    readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read";
+    readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read" | "tenant.usage_read";
     readonly actorId: string;
     readonly tenantId: string;
     readonly timestamp: string;
   }) => Promise<void>;
 }, event: {
-  readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read";
+  readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read" | "tenant.usage_read";
   readonly actorId: string;
   readonly tenantId: string;
   readonly timestamp: string;
@@ -122,7 +122,7 @@ export function createMisInternalControlPlaneServer(options: {
   readonly usageReporting?: UsageReportingService;
   readonly organisationReviews?: OrganisationReviewService;
   readonly audit?: (event: {
-    readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read";
+    readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read" | "tenant.usage_read";
     readonly actorId: string;
     readonly tenantId: string;
     readonly timestamp: string;
@@ -261,6 +261,12 @@ export function createMisInternalControlPlaneServer(options: {
         if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
         const month = url.searchParams.get("month") ?? new Date().toISOString().slice(0, 7);
         const usage = await options.usageReporting.getTenantUsage(context, tenantId, month);
+        await emitAudit(options, {
+          action: "tenant.usage_read",
+          actorId: context.actorId,
+          tenantId,
+          timestamp: new Date().toISOString(),
+        });
         respond(response, 200, { usage });
         return;
       }
