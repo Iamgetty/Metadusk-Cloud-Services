@@ -93,6 +93,19 @@ test("usage report fails closed for missing tenants and malformed counters", asy
     },
   });
   await assert.rejects(malformed.getTenantUsage(context, tenantId, "2026-12"), UsageReportingDataIntegrityError);
+
+  const unknownStatus = new UsageReportingService({
+    async get() {
+      return {
+        tenantStatus: "UNKNOWN" as "ACTIVE",
+        monthlyRequestLimit: null,
+        admittedRequests: 0,
+        storageLimitBytes: null,
+        storedBytes: 0,
+      };
+    },
+  });
+  await assert.rejects(unknownStatus.getTenantUsage(context, tenantId, "2026-12"), UsageReportingDataIntegrityError);
 });
 
 test("usage report validates tenant and UTC month inputs", async () => {
