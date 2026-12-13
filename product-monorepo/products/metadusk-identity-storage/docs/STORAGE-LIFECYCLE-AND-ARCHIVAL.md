@@ -105,3 +105,8 @@ The cleanup transaction removes only the payload field; the hot pointer remains 
 ## Infrastructure and approval boundary
 
 No warm table, MIS archive bucket, dedicated MIS KMS key, IAM role/policy, scheduler, queue or production worker has been provisioned by this implementation. No paid retrieval, deployment or production cleanup has been performed. AWS integration, IaC, security review and operational qualification remain required. Any AWS resource creation, IAM change, live retrieval or production deployment requires separate explicit approval.
+
+
+## Restore expiry operations
+
+Glacier Flexible/Deep Archive restores use S3's temporary restored-copy expiry configured by `restoreDays`. MIS customer reads independently check the manifest's `restoreAvailableUntil` and refuse access after expiry, even if the cleanup worker has not run. The standalone `StorageRestoreExpiryWorker` marks the corresponding MIS restore ledger operations `EXPIRED`; it is explicitly invoked and accepts only a bounded (1–100 unique IDs) MCS-verified restore inventory for one verified tenant. It never enumerates tenants or scans the table. MCS must provide the scheduler, trusted inventory, alerting and retry operations. This worker does not delete the permanent Glacier archive object or change the retained record pointer.
