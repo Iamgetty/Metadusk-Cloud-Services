@@ -18,6 +18,7 @@ function requiredEnv(name: string): string {
 
 export function createJwtVerifier(): TokenVerifier {
   const jwksUrl = new URL(requiredEnv("MIS_JWKS_URL"));
+  if (jwksUrl.protocol !== "https:") throw new Error("MIS_JWKS_URL must use HTTPS.");
   const issuer = requiredEnv("MIS_JWT_ISSUER");
   const audience = requiredEnv("MIS_JWT_AUDIENCE");
   const jwks = createRemoteJWKSet(jwksUrl);
