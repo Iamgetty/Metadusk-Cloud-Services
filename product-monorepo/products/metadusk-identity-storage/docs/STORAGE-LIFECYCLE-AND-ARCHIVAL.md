@@ -86,3 +86,21 @@ The product branch now includes:
 - `tests/storage-transition.test.ts`: tests for stable digests, safe operation ordering, busy leases, corrupted destination, source version conflicts, conditional commit conflicts and recovery after commit.
 
 This is an orchestration contract, not a production storage adapter. No DynamoDB warm-table adapter, S3 object adapter, lease persistence, durable lifecycle event, scheduler or AWS resource is implemented. Repository adapters must enforce tenant-scoped keys, idempotency by transition ID, and lease/version conditions atomically. A concrete destination reference must be supplied by the adapter in a future interface revision; the current coordinator derives a logical reference from the configured destination and transition ID, not a real S3 object URL.
+
+
+## Durable lifecycle operation ledger
+
+Implemented on the MIS branch in `src/lifecycle-operation-ledger.ts` and exposed through `createLifecycleOperationLedger()`:
+
+- Tenant partition key: `PK=TENANT#<tenant-id>`.
+- Operation sort key: `SK=LIFECYCLE#TRANSITION#<transition-id>`.
+- Stores only operation identifiers, destination selection, expected record version, stage, attempt count, lease metadata, timestamps, digest, destination reference and bounded error code. It does not store identity payloads.
+- Creation is idempotent for the same immutable operation fingerprint. Reusing a transition ID for different record/destination/version data is rejected.
+- Conditional lease claims prevent competing workers and recover expired leases without losing the last completed stage.
+- Stage progression is conditional and ordered: REQUESTED → COPYING → DESTINATION_VERIFIED → SOURCE_COMMITTED → COMPLETED.
+- Only the current lease owner can advance or release an operation. Completed operations cannot be claimed again.
+- Release preserves the checkpoint and can record a bounded operational error code.
+
+Automated tests cover tenant partitioning, payload exclusion, idempotent creation, transition-ID conflicts, competing claims, expired-lease recovery, ordered stage progression, wrong-lease rejection, checkpoint preservation and terminal completion.
+
+**Important boundary:** this is the durable ledger adapter, not yet the full archival worker. The existing transition coordinator has not yet been wired to drive every ledger stage. A worker must atomically coordinate ledger stage changes with source/destination repository operations and recover safely if a process crashes between either side of a step. No new table, index, bucket, queue, scheduler or AWS resource is required for this ledger; it uses the existing configured MIS table. Actual AWS behavior still requires an approved isolated integration test.
