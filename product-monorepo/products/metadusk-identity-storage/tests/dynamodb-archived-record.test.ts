@@ -97,7 +97,7 @@ test("cold rehydration atomically restores the payload and marks the manifest re
   const items = transaction.input.TransactItems ?? [];
   assert.equal(items.length, 3);
   assert.ok(items.some((item) => "Update" in item && item.Update?.UpdateExpression?.includes("SET #data = :data")));
-  assert.ok(items.some((item) => "Update" in item && item.Update?.UpdateExpression?.includes("REHYDRATED")));
+  assert.ok(items.some((item) => "Update" in item && item.Update?.ExpressionAttributeValues?.[":rehydrated"] === "REHYDRATED"));
   assert.ok(items.some((item) => "ConditionCheck" in item));
 });
 
