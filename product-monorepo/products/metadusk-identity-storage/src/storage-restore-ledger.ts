@@ -18,6 +18,7 @@ export interface RestoreOperationInput {
   readonly recordId: string;
   readonly recordVersion: number;
   readonly archiveRef: string;
+  readonly transitionId: string;
   readonly storageClass: RestoreStorageClass;
   readonly requestedBy: string;
   readonly requestId: string;
@@ -57,6 +58,7 @@ function sameRequest(operation: RestoreOperation, input: RestoreOperationInput):
     operation.recordId === input.recordId &&
     operation.recordVersion === input.recordVersion &&
     operation.archiveRef === input.archiveRef &&
+    operation.transitionId === input.transitionId &&
     operation.storageClass === input.storageClass &&
     operation.requestedBy === input.requestedBy &&
     operation.requestId === input.requestId &&
@@ -195,6 +197,28 @@ export class DynamoDbStorageRestoreLedger {
     }
   }
 
+  async releasePending(input: { readonly tenantId: string; readonly restoreId: string; readonly leaseId: string; readonly retryAt: number }): Promise<void> {
+    if (!Number.isSafeInteger(input.retryAt) || input.retryAt < 0) throw new Error("retryAt must be a Unix timestamp.");
+    const now = this.now();
+    const nowEpoch = Math.floor(now.getTime() / 1000);
+    try {
+      await this.client.send(new UpdateCommand({
+        TableName: this.tableName,
+        Key: operationKey(input),
+        UpdateExpression: "SET #status = :requested, retryAt = :retryAt, updatedAt = :updatedAt REMOVE leaseId, leaseUntil",
+        ConditionExpression: "#status = :restoring AND leaseId = :leaseId AND leaseUntil > :now",
+        ExpressionAttributeNames: { "#status": "status" },
+        ExpressionAttributeValues: {
+          ":requested": "REQUESTED", ":restoring": "RESTORING", ":leaseId": input.leaseId,
+          ":retryAt": input.retryAt, ":now": nowEpoch, ":updatedAt": now.toISOString(),
+        },
+      }));
+    } catch (error) {
+      if (error instanceof Error && error.name === "ConditionalCheckFailedException") throw new RestoreOperationConflictError("Restore lease is no longer valid.");
+      throw error;
+    }
+  }
+
   async releaseForRetry(input: {
     readonly tenantId: string;
     readonly restoreId: string;
@@ -276,6 +300,7 @@ export class DynamoDbStorageRestoreLedger {
       identityId: input.identityId,
       recordId: input.recordId,
       archiveRef: input.archiveRef,
+      transitionId: input.transitionId,
       requestedBy: input.requestedBy,
       requestId: input.requestId,
     })) {
