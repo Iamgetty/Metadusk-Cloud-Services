@@ -9,6 +9,360 @@ servers:
 security:
   - mcsBearer: []
 paths:
+  /internal/v1/organisation-reviews:
+    post:
+      operationId: submitOrganisationReview
+      description: Submit a structured MCS organisation intake case. Store opaque references to legal/contact/evidence systems, not identity documents, credentials or personal-document contents. Requires mcs.mis.organisations.review.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrganisationReviewIntake'
+      responses:
+        '201': { description: Review case created in IN_REVIEW state }
+        '400': { description: Invalid or unsupported intake fields }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS organisation review scope required }
+        '503': { description: Review repository unavailable }
+  /internal/v1/organisation-reviews/{reviewCaseId}:
+    parameters:
+      - in: path
+        name: reviewCaseId
+        required: true
+        schema: { type: string, pattern: '^orgrev_[A-Za-z0-9_-]{32,64}  /internal/v1/tenants/{tenantId}/usage/reconcile:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      operationId: reconcileTenantMonthlyUsage
+      description: Preview or apply monthly request-counter reconciliation. Both modes require a SUSPENDED tenant and the mcs.mis.usage.reconcile scope. Apply writes a transactional audit record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [month]
+              properties:
+                month: { type: string, pattern: '^\\d{4}-(0[1-9]|1[0-2])$' }
+                apply: { type: boolean, default: false }
+      responses:
+        '200': { description: Reconciliation preview or applied result }
+        '400': { description: Invalid tenant, month or body }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS usage reconciliation scope required }
+        '409': { description: Tenant not suspended or optimistic concurrency conflict }
+        '503': { description: Reconciliation service unavailable }
+  /internal/v1/tenants/{tenantId}/usage-events/{eventId}/replay:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - in: path
+        name: eventId
+        required: true
+        schema: { type: string, minLength: 12, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' }
+    post:
+      operationId: replayUsageDeadLetter
+      description: Reset a DEAD_LETTER usage event to PENDING. The replay and immutable audit item are committed in one DynamoDB transaction. Requires mcs.mis.usage.deadletter.replay.
+      responses:
+        '202': { description: Replay accepted }
+        '400': { description: Invalid tenant or event ID }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS usage dead-letter replay scope required }
+        '409': { description: Event is not currently DEAD_LETTER }
+        '503': { description: Replay service unavailable }
+components:
+  schemas:
+    OrganisationReviewIntake:
+      type: object
+      additionalProperties: false
+      required: [organisationName, legalEntityReference, accountableContactReference, servicePurpose, permittedDataCategories, residencyRequirement, crossBorderRestrictions, retentionRequirement, legalHoldExpectations, expectedMonthlyRecords, expectedMonthlyRequests, requestedScopes, evidenceReferences]
+      properties:
+        organisationName: { type: string, minLength: 2, maxLength: 160 }
+        legalEntityReference: { type: string, minLength: 2, maxLength: 160, description: Opaque reference to an approved MCS legal-entity system; not document contents. }
+        accountableContactReference: { type: string, minLength: 2, maxLength: 160, description: Opaque reference to an approved MCS contact system; not personal contact data. }
+        servicePurpose: { type: string, minLength: 2, maxLength: 2000 }
+        permittedDataCategories: { type: array, minItems: 1, maxItems: 50, uniqueItems: true, items: { type: string, minLength: 1, maxLength: 200 } }
+        residencyRequirement: { type: string, minLength: 2, maxLength: 500 }
+        crossBorderRestrictions: { type: string, minLength: 2, maxLength: 1000 }
+        retentionRequirement: { type: string, minLength: 2, maxLength: 1000 }
+        legalHoldExpectations: { type: string, minLength: 2, maxLength: 1000 }
+        expectedMonthlyRecords: { type: integer, minimum: 0 }
+        expectedMonthlyRequests: { type: integer, minimum: 0 }
+        requestedScopes: { type: array, minItems: 1, maxItems: 50, uniqueItems: true, items: { type: string, minLength: 1, maxLength: 200 } }
+        evidenceReferences: { type: array, minItems: 1, maxItems: 50, uniqueItems: true, items: { type: string, minLength: 1, maxLength: 200, description: Opaque reference to evidence stored outside MIS. } }
+    ApprovedOrganisationConfiguration:
+      type: object
+      additionalProperties: false
+      required: [region, retentionDays, storageLimitBytes, monthlyRequestLimit, approvedScopes]
+      properties:
+        region: { type: string, pattern: '^[a-z]{2}-[a-z]+-\\d
+    mcsBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Separate MCS issuer, audience and JWKS from customer API JWTs.
+  parameters:
+    TenantId:
+      in: path
+      name: tenantId
+      required: true
+      schema: { type: string, pattern: '^tnt_[A-Za-z0-9_-]{16,80}$' }
+ }
+    get:
+      operationId: getOrganisationReview
+      description: Read an organisation review case. Requires mcs.mis.organisations.review.
+      responses:
+        '200': { description: Review case }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS organisation review scope required }
+        '404': { description: Review case not found }
+  /internal/v1/organisation-reviews/{reviewCaseId}/decision:
+    parameters:
+      - in: path
+        name: reviewCaseId
+        required: true
+        schema: { type: string, pattern: '^orgrev_[A-Za-z0-9_-]{32,64}  /internal/v1/tenants/{tenantId}/usage/reconcile:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      operationId: reconcileTenantMonthlyUsage
+      description: Preview or apply monthly request-counter reconciliation. Both modes require a SUSPENDED tenant and the mcs.mis.usage.reconcile scope. Apply writes a transactional audit record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [month]
+              properties:
+                month: { type: string, pattern: '^\\d{4}-(0[1-9]|1[0-2])$' }
+                apply: { type: boolean, default: false }
+      responses:
+        '200': { description: Reconciliation preview or applied result }
+        '400': { description: Invalid tenant, month or body }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS usage reconciliation scope required }
+        '409': { description: Tenant not suspended or optimistic concurrency conflict }
+        '503': { description: Reconciliation service unavailable }
+  /internal/v1/tenants/{tenantId}/usage-events/{eventId}/replay:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - in: path
+        name: eventId
+        required: true
+        schema: { type: string, minLength: 12, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' }
+    post:
+      operationId: replayUsageDeadLetter
+      description: Reset a DEAD_LETTER usage event to PENDING. The replay and immutable audit item are committed in one DynamoDB transaction. Requires mcs.mis.usage.deadletter.replay.
+      responses:
+        '202': { description: Replay accepted }
+        '400': { description: Invalid tenant or event ID }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS usage dead-letter replay scope required }
+        '409': { description: Event is not currently DEAD_LETTER }
+        '503': { description: Replay service unavailable }
+components:
+  securitySchemes:
+    mcsBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Separate MCS issuer, audience and JWKS from customer API JWTs.
+  parameters:
+    TenantId:
+      in: path
+      name: tenantId
+      required: true
+      schema: { type: string, pattern: '^tnt_[A-Za-z0-9_-]{16,80}$' }
+ }
+    post:
+      operationId: decideOrganisationReview
+      description: Record NEEDS_INFORMATION, REJECTED or APPROVED decision. Approval requires a different operator from the submitter and an explicit region, retention, quota and scope configuration. Approved scopes must be a subset of requested scopes. Requires mcs.mis.organisations.approve.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedVersion, decision, decisionNote]
+              properties:
+                expectedVersion: { type: integer, minimum: 1 }
+                decision: { type: string, enum: [NEEDS_INFORMATION, APPROVED, REJECTED] }
+                decisionNote: { type: string, minLength: 2, maxLength: 1000 }
+                configuration: { $ref: '#/components/schemas/ApprovedOrganisationConfiguration' }
+      responses:
+        '200': { description: Review decision committed with audit event }
+        '400': { description: Invalid decision or approved configuration }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: Approval scope required or submitter attempted self-approval }
+        '404': { description: Review case not found }
+        '409': { description: Review is no longer pending or version conflict }
+  /internal/v1/tenants/{tenantId}/usage/reconcile:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      operationId: reconcileTenantMonthlyUsage
+      description: Preview or apply monthly request-counter reconciliation. Both modes require a SUSPENDED tenant and the mcs.mis.usage.reconcile scope. Apply writes a transactional audit record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [month]
+              properties:
+                month: { type: string, pattern: '^\\d{4}-(0[1-9]|1[0-2])$' }
+                apply: { type: boolean, default: false }
+      responses:
+        '200': { description: Reconciliation preview or applied result }
+        '400': { description: Invalid tenant, month or body }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS usage reconciliation scope required }
+        '409': { description: Tenant not suspended or optimistic concurrency conflict }
+        '503': { description: Reconciliation service unavailable }
+  /internal/v1/tenants/{tenantId}/usage-events/{eventId}/replay:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - in: path
+        name: eventId
+        required: true
+        schema: { type: string, minLength: 12, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' }
+    post:
+      operationId: replayUsageDeadLetter
+      description: Reset a DEAD_LETTER usage event to PENDING. The replay and immutable audit item are committed in one DynamoDB transaction. Requires mcs.mis.usage.deadletter.replay.
+      responses:
+        '202': { description: Replay accepted }
+        '400': { description: Invalid tenant or event ID }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS usage dead-letter replay scope required }
+        '409': { description: Event is not currently DEAD_LETTER }
+        '503': { description: Replay service unavailable }
+components:
+  securitySchemes:
+    mcsBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Separate MCS issuer, audience and JWKS from customer API JWTs.
+  parameters:
+    TenantId:
+      in: path
+      name: tenantId
+      required: true
+      schema: { type: string, pattern: '^tnt_[A-Za-z0-9_-]{16,80}$' }
+ }
+        retentionDays: { type: integer, minimum: 1, maximum: 3650 }
+        storageLimitBytes: { type: [integer, 'null'], minimum: 1 }
+        monthlyRequestLimit: { type: [integer, 'null'], minimum: 1 }
+        approvedScopes: { type: array, minItems: 1, maxItems: 50, uniqueItems: true, items: { type: string } }
+  securitySchemes:
+    mcsBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Separate MCS issuer, audience and JWKS from customer API JWTs.
+  parameters:
+    TenantId:
+      in: path
+      name: tenantId
+      required: true
+      schema: { type: string, pattern: '^tnt_[A-Za-z0-9_-]{16,80}$' }
+ }
+    get:
+      operationId: getOrganisationReview
+      description: Read an organisation review case. Requires mcs.mis.organisations.review.
+      responses:
+        '200': { description: Review case }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS organisation review scope required }
+        '404': { description: Review case not found }
+  /internal/v1/organisation-reviews/{reviewCaseId}/decision:
+    parameters:
+      - in: path
+        name: reviewCaseId
+        required: true
+        schema: { type: string, pattern: '^orgrev_[A-Za-z0-9_-]{32,64}  /internal/v1/tenants/{tenantId}/usage/reconcile:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      operationId: reconcileTenantMonthlyUsage
+      description: Preview or apply monthly request-counter reconciliation. Both modes require a SUSPENDED tenant and the mcs.mis.usage.reconcile scope. Apply writes a transactional audit record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [month]
+              properties:
+                month: { type: string, pattern: '^\\d{4}-(0[1-9]|1[0-2])$' }
+                apply: { type: boolean, default: false }
+      responses:
+        '200': { description: Reconciliation preview or applied result }
+        '400': { description: Invalid tenant, month or body }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS usage reconciliation scope required }
+        '409': { description: Tenant not suspended or optimistic concurrency conflict }
+        '503': { description: Reconciliation service unavailable }
+  /internal/v1/tenants/{tenantId}/usage-events/{eventId}/replay:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - in: path
+        name: eventId
+        required: true
+        schema: { type: string, minLength: 12, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' }
+    post:
+      operationId: replayUsageDeadLetter
+      description: Reset a DEAD_LETTER usage event to PENDING. The replay and immutable audit item are committed in one DynamoDB transaction. Requires mcs.mis.usage.deadletter.replay.
+      responses:
+        '202': { description: Replay accepted }
+        '400': { description: Invalid tenant or event ID }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS usage dead-letter replay scope required }
+        '409': { description: Event is not currently DEAD_LETTER }
+        '503': { description: Replay service unavailable }
+components:
+  securitySchemes:
+    mcsBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Separate MCS issuer, audience and JWKS from customer API JWTs.
+  parameters:
+    TenantId:
+      in: path
+      name: tenantId
+      required: true
+      schema: { type: string, pattern: '^tnt_[A-Za-z0-9_-]{16,80}$' }
+ }
+    post:
+      operationId: decideOrganisationReview
+      description: Record NEEDS_INFORMATION, REJECTED or APPROVED decision. Approval requires a different operator from the submitter and an explicit region, retention, quota and scope configuration. Approved scopes must be a subset of requested scopes. Requires mcs.mis.organisations.approve.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedVersion, decision, decisionNote]
+              properties:
+                expectedVersion: { type: integer, minimum: 1 }
+                decision: { type: string, enum: [NEEDS_INFORMATION, APPROVED, REJECTED] }
+                decisionNote: { type: string, minLength: 2, maxLength: 1000 }
+                configuration: { $ref: '#/components/schemas/ApprovedOrganisationConfiguration' }
+      responses:
+        '200': { description: Review decision committed with audit event }
+        '400': { description: Invalid decision or approved configuration }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: Approval scope required or submitter attempted self-approval }
+        '404': { description: Review case not found }
+        '409': { description: Review is no longer pending or version conflict }
   /internal/v1/tenants/{tenantId}/usage/reconcile:
     parameters:
       - $ref: '#/components/parameters/TenantId'
