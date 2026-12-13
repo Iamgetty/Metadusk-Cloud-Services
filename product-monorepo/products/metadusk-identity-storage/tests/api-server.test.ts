@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { createMisApiServer } from "../src/api-server.js";
+import { TenantRateLimitExceededError } from "../src/distributed-rate-limit.js";
 import { RecordTransitionInProgressError } from "../src/dynamodb-identity-record-repository.js";
 import { ArchiveRestoreRequiredError } from "../src/dynamodb-archived-record.js";
 import { IdentityRecordService } from "../src/identity-record-service.js";
@@ -354,4 +355,33 @@ test("GET returns an explicit restore_required response for a cold Glacier recor
   });
   assert.equal(response.status, 409);
   assert.equal((await response.json() as { error: string }).error, "restore_required");
+});
+
+
+test("HTTP API maps distributed tenant rate-limit denial to 429", async (t) => {
+  let rateLimitTenant = "";
+  const server = createMisApiServer({
+    service: new IdentityRecordService(new TestRepository()),
+    verifyToken: async () => ({
+      sub: "client_app_01",
+      tenant_id: "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      scope: "mis.records.read",
+    }),
+    rateLimiter: {
+      async consume(tenantId) {
+        rateLimitTenant = tenantId;
+        throw new TenantRateLimitExceededError();
+      },
+    },
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address() as AddressInfo;
+  const response = await fetch(`http://127.0.0.1:${address.port}/v1/identities/identity_0001/records`, {
+    headers: { authorization: "Bearer valid", "x-request-id": "req_rate_limit_01" },
+  });
+  assert.equal(rateLimitTenant, "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+  assert.equal(response.status, 429);
+  assert.equal((await response.json() as { error: string }).error, "rate_limited");
 });
