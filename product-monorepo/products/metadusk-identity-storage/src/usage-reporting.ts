@@ -117,20 +117,27 @@ export class UsageReportingService {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("month must use YYYY-MM.");
 
     const snapshot = await this.repository.get(tenantId, month);
+    if (typeof snapshot.tenantStatus !== "string" || !snapshot.tenantStatus) {
+      throw new UsageReportingDataIntegrityError();
+    }
+    const admittedRequests = nonNegativeInteger(snapshot.admittedRequests, "admittedRequests");
+    const storedBytes = nonNegativeInteger(snapshot.storedBytes, "storedBytes");
+    const monthlyRequestLimit = quota(snapshot.monthlyRequestLimit);
+    const storageLimitBytes = quota(snapshot.storageLimitBytes);
     return {
       tenantId,
       tenantStatus: snapshot.tenantStatus,
       month,
-      admittedRequests: snapshot.admittedRequests,
-      monthlyRequestLimit: snapshot.monthlyRequestLimit,
-      monthlyRequestsRemaining: snapshot.monthlyRequestLimit === null
+      admittedRequests,
+      monthlyRequestLimit,
+      monthlyRequestsRemaining: monthlyRequestLimit === null
         ? null
-        : Math.max(0, snapshot.monthlyRequestLimit - snapshot.admittedRequests),
-      storedBytes: snapshot.storedBytes,
-      storageLimitBytes: snapshot.storageLimitBytes,
-      storageBytesRemaining: snapshot.storageLimitBytes === null
+        : Math.max(0, monthlyRequestLimit - admittedRequests),
+      storedBytes,
+      storageLimitBytes,
+      storageBytesRemaining: storageLimitBytes === null
         ? null
-        : Math.max(0, snapshot.storageLimitBytes - snapshot.storedBytes),
+        : Math.max(0, storageLimitBytes - storedBytes),
     };
   }
 }
