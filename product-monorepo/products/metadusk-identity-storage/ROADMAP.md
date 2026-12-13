@@ -324,3 +324,14 @@ Implemented on the current PR #6 branch:
 - Added tests for atomic submission/audit, optimistic revision, two-person approval, self-approval rejection, scopes and invalid timestamps.
 
 **Remaining:** MCS workload identity validation, operator session/role issuance, internal route and operational approval workflow are not wired. The module is not exposed through the customer API.
+
+
+### Durable asynchronous Glacier restore ledger
+
+- Added `src/storage-restore-ledger.ts` and `createStorageRestoreLedger()` using the existing MIS table.
+- Tenant-scoped, idempotent restore operation creation keyed by restore ID and immutable archive/version/request fingerprint.
+- Supports asynchronous Glacier Flexible Retrieval and Deep Archive classes with REQUESTED, RESTORING, AVAILABLE, FAILED and EXPIRED states.
+- Conditional leases, expired-lease recovery, retry scheduling, bounded attempts/dead-letter failure, and temporary availability expiry are implemented.
+- Added tests for idempotency, conflicting IDs, worker contention, lease recovery, availability/expiry, retry/failure, invalid class/duration and lease ownership.
+
+**Remaining:** S3 RestoreObject adapter, retrieval-tier/cost disclosure, scheduler, customer restore API/status endpoint, temporary copy cleanup and restored-object integrity verification. The ledger does not initiate retrieval or incur cost.
