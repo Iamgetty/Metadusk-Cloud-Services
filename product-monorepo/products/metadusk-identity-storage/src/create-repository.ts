@@ -9,6 +9,8 @@ import { DynamoDbRecordActivityTracker } from "./record-activity.js";
 import { DynamoDbLifecyclePolicyMetadataResolver } from "./lifecycle-policy-resolver.js";
 import { DynamoDbLifecyclePolicyControlPlane } from "./lifecycle-policy-control-plane.js";
 import { DynamoDbStorageRestoreLedger } from "./storage-restore-ledger.js";
+import { DynamoDbArchiveManifestRepository } from "./storage-archive-manifest.js";
+import { StorageRestoreService } from "./storage-restore-service.js";
 import { DynamoDbStorageLifecycleInventory, type LifecyclePolicyMetadataResolver } from "./storage-lifecycle-inventory.js";
 import { DynamoDbTenantLifecycleStatusReader, StorageActivityBackfillService } from "./storage-activity-backfill.js";
 
@@ -92,4 +94,14 @@ export function createLifecyclePolicyControlPlane() {
 /** Creates the durable asynchronous Glacier restore operation ledger. */
 export function createStorageRestoreLedger() {
   return new DynamoDbStorageRestoreLedger(createDocumentClient(), requiredTableName());
+}
+
+/** Creates the tenant-authorized restore service using the existing MIS table. */
+export function createStorageRestoreService() {
+  const client = createDocumentClient();
+  const tableName = requiredTableName();
+  return new StorageRestoreService(
+    new DynamoDbArchiveManifestRepository(client, tableName),
+    new DynamoDbStorageRestoreLedger(client, tableName),
+  );
 }
