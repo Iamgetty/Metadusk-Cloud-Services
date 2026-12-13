@@ -97,7 +97,7 @@ The cleanup transaction removes only the payload field; the hot pointer remains 
 
 1. Add reviewed IaC for the Standard-IA table, S3 bucket, KMS key/policies, workload IAM and lifecycle configuration.
 2. Run the DynamoDB Local integration suite and isolated AWS integration/failure-injection tests against real tables and S3 test objects.
-3. Add restore-expiry worker and cleanup for temporary restored copies; test crash recovery and idempotency.
+3. The bounded restore-expiry ledger worker is implemented and tested; MCS must still provide the trusted restore inventory, scheduler and alerting. S3 automatically expires temporary restored copies under the requested restore window.
 4. Add retrieval tier/cost estimation and customer disclosure before any billable Glacier retrieval.
 5. Add operational scheduling, monitoring, alerting and runbooks for lifecycle, usage-outbox and restore workers.
 6. Qualify full hot/warm/cold export and deletion across manifests, S3 objects and backups in Programme 2.
