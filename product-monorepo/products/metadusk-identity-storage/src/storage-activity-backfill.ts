@@ -1,15 +1,20 @@
 import { GetCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { StorageLifecycleCandidate } from "./storage-lifecycle.js";
 import type { VerifiedLifecycleIdentityInventory } from "./storage-lifecycle-inventory.js";
-import type { RecordActivityInput, RecordActivityTracker } from "./record-activity.js";
+import type { RecordActivityInput, SuspendedTenantRecordActivityTracker } from "./record-activity.js";
 import { assertOpaqueId } from "./validation.js";
 
 export interface LifecycleCandidateLoader {
   load(input: VerifiedLifecycleIdentityInventory): Promise<StorageLifecycleCandidate[]>;
 }
 
+export interface TenantLifecycleMetadata {
+  readonly status: string;
+  readonly version: number;
+}
+
 export interface TenantLifecycleStatusReader {
-  getTenantStatus(tenantId: string): Promise<string | null>;
+  getTenantMetadata(tenantId: string): Promise<TenantLifecycleMetadata | null>;
 }
 
 export interface VerifiedActivityBaseline {
@@ -45,13 +50,14 @@ export class DynamoDbTenantLifecycleStatusReader implements TenantLifecycleStatu
     if (!tableName.trim()) throw new Error("MIS table name is required.");
   }
 
-  async getTenantStatus(tenantId: string): Promise<string | null> {
+  async getTenantMetadata(tenantId: string): Promise<TenantLifecycleMetadata | null> {
     const result = await this.client.send(new GetCommand({
       TableName: this.tableName,
       Key: { PK: "TENANT#" + tenantId, SK: "METADATA" },
       ConsistentRead: true,
     }));
-    return typeof result.Item?.status === "string" ? result.Item.status : null;
+    if (typeof result.Item?.status !== "string" || !Number.isSafeInteger(result.Item?.version)) return null;
+    return { status: result.Item.status, version: Number(result.Item.version) };
   }
 }
 
@@ -63,7 +69,7 @@ export class StorageActivityBackfillService {
   constructor(
     private readonly candidateLoader: LifecycleCandidateLoader,
     private readonly tenantStatusReader: TenantLifecycleStatusReader,
-    private readonly activityTracker: RecordActivityTracker,
+    private readonly activityTracker: SuspendedTenantRecordActivityTracker,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -79,9 +85,10 @@ export class StorageActivityBackfillService {
     for (const identityId of input.identityIds) assertOpaqueId(identityId, "identityId");
     if (input.mode !== "DRY_RUN" && input.mode !== "APPLY") throw new Error("mode must be DRY_RUN or APPLY.");
 
-    const status = await this.tenantStatusReader.getTenantStatus(input.tenantId);
-    if (status !== "SUSPENDED") {
-      throw new Error("Activity baseline backfill requires the tenant to be SUSPENDED.");
+    const tenantMetadata = await this.tenantStatusReader.getTenantMetadata(input.tenantId);
+    if (tenantMetadata?.status !== "SUSPENDED" ||
+        !Number.isSafeInteger(tenantMetadata.version) || tenantMetadata.version < 1) {
+      throw new Error("Activity baseline backfill requires a versioned SUSPENDED tenant.");
     }
 
     const inventory = await this.candidateLoader.load({
@@ -156,11 +163,11 @@ export class StorageActivityBackfillService {
     let markersWritten = 0;
     if (input.mode === "APPLY") {
       for (const activity of writes) {
-        const currentStatus = await this.tenantStatusReader.getTenantStatus(input.tenantId);
-        if (currentStatus !== "SUSPENDED") {
-          throw new Error("Tenant resumed during activity baseline backfill; retry only after suspension.");
+        const currentTenant = await this.tenantStatusReader.getTenantMetadata(input.tenantId);
+        if (currentTenant?.status !== "SUSPENDED" || currentTenant.version !== tenantMetadata.version) {
+          throw new Error("Tenant status or version changed during activity baseline backfill; retry only after re-verification.");
         }
-        await this.activityTracker.recordActivity(activity);
+        await this.activityTracker.recordActivityForSuspendedTenant(activity, tenantMetadata.version);
         markersWritten += 1;
       }
     }
