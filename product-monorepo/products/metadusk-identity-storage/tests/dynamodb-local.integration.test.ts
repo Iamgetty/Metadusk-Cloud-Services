@@ -7,9 +7,10 @@ import {
   DynamoDBClient,
   waitUntilTableExists,
 } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbIdentityRecordRepository } from "../src/dynamodb-identity-record-repository.js";
 import { DynamoDbTenantMetadataRepository, TenantControlPlaneService } from "../src/tenant-control-plane.js";
+import { DynamoDbUsageReconciliationRepository, UsageReconciliationService } from "../src/usage-reconciliation.js";
 import { DynamoDbUsageRepository, IdempotencyConflictError } from "../src/usage-metering.js";
 import { DynamoDbTenantRateLimiter, TenantRateLimitExceededError } from "../src/distributed-rate-limit.js";
 import { DynamoDbWarmStorageMover } from "../src/dynamodb-warm-storage.js";
@@ -206,5 +207,37 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
     Key: { PK: `TENANT#${tenantId}`, SK: `LIFECYCLE_ARCHIVE#IDENTITY#${coldIdentityId}#RECORD#${coldRecordId}` },
     ConsistentRead: true,
   }));
+
   assert.equal(rehydratedManifest.Item?.state, "REHYDRATED");
+
+  // Request-counter reconciliation is deliberately restricted to suspended tenants.
+  await tenantService.transition(operator, tenantId, "SUSPENDED", 2);
+  await document.send(new UpdateCommand({
+    TableName: hotTable,
+    Key: { PK: `TENANT#${tenantId}`, SK: "USAGE#2026-12" },
+    UpdateExpression: "SET successfulRequests = :incorrect",
+    ExpressionAttributeValues: { ":incorrect": 9 },
+  }));
+  const reconciliation = new UsageReconciliationService(
+    new DynamoDbUsageReconciliationRepository(document, hotTable),
+  );
+  const mcsUsageOperator = {
+    actorId: "mcs_usage_auditor",
+    scopes: ["mcs.mis.usage.reconcile"],
+  };
+  const preview = await reconciliation.reconcileTenant(mcsUsageOperator, tenantId, "2026-12");
+  assert.deepEqual(preview, {
+    tenantId, month: "2026-12", eventCount: 1, recordedCount: 9, drift: -8, applied: false,
+  });
+  const repaired = await reconciliation.reconcileTenant(mcsUsageOperator, tenantId, "2026-12", true);
+  assert.equal(repaired.applied, true);
+  assert.equal(repaired.eventCount, 1);
+  assert.equal((await usage.get(tenantId, "2026-12")).successfulRequests, 1);
+  const clean = await reconciliation.reconcileTenant(mcsUsageOperator, tenantId, "2026-12");
+  assert.equal(clean.drift, 0);
+  await assert.rejects(
+    reconciliation.reconcileTenant({ actorId: "unprivileged", scopes: [] }, tenantId, "2026-12"),
+    /scope is required/,
+  );
+
 });
