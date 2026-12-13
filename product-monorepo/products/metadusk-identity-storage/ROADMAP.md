@@ -27,7 +27,7 @@ The canonical product workspace currently exists on the open PR branch, not yet 
 
 **Rules:** PR #5 → PR #6 is the only active merge chain. Do not merge PR #4 or recreate its files in the canonical workspace. Keep `services/storage/mis/` as a pointer/documentation location only; implementation belongs in the canonical product directory. No PR merge, AWS provisioning, paid retrieval or deployment without explicit approval.
 
-**Latest checked branch verification:** CI is being re-run after the current Programme 1 implementation changes. Record the exact PR #6 head and passing workflow run here only after the newest run completes. CI success, including DynamoDB Local, is not real AWS integration or production-readiness evidence.
+**Latest checked branch verification:** PR #6 head at last completed check `6aaede2f7a16ad3b9b549bc1e966df0dd73db040`; CI run #329 passed type-check, production build, automated tests and the DynamoDB Local integration suite. Runs #330–#331 are validating subsequent documentation/contract alignment commits. CI success, including DynamoDB Local, is not real AWS integration or production-readiness evidence.
 
 ## 3. Three-programme delivery structure
 
@@ -85,21 +85,21 @@ Each batch has one bounded outcome. A batch is not complete merely because a typ
 | 1.2 | Tenant-derived authorization, JWT/JWKS validation, scopes, prohibited-secret validation, optimistic concurrency | IMPLEMENTED; independent security review pending |
 | 1.3 | Query-only identity pagination, request limits, customer-safe record projection and audit events | IMPLEMENTED; API contract conformance review pending |
 | 1.4 | Foreign-tenant HTTP negative tests for GET/list/update/delete and authorization edge cases | IMPLEMENTED — HTTP regression test covers cross-tenant GET/list/update/delete and confirms owner data remains unchanged; earlier exact-head CI passed |
-| 1.5 | Validate DynamoDB expressions/transactions, concurrent writes and stale-version races | DYNAMODB LOCAL INTEGRATION SUITE IMPLEMENTED IN CI; isolated real AWS qualification remains pending and requires approval |
-| 1.6 | JWKS rotation/cache refresh, token expiry/clock skew, distributed throttling and OpenAPI/server conformance | CRYPTOGRAPHIC RS256/JWKS rotation, issuer/audience and expiry tests added; distributed throttling and full OpenAPI/server conformance remain pending CI/security review |
+| 1.5 | Validate DynamoDB expressions/transactions, concurrent writes and stale-version races | DYNAMODB LOCAL INTEGRATION SUITE PASSED CI #329 (hot CRUD, quota/idempotency, warm movement/read-through/rehydration, cold archive manifest rehydration and tenant audit); isolated real AWS qualification remains pending and requires approval |
+| 1.6 | JWKS rotation/cache refresh, token expiry/clock skew, distributed throttling and OpenAPI/server conformance | CRYPTOGRAPHIC RS256/JWKS rotation, issuer/audience and expiry tests passed CI #326; distributed throttling and full OpenAPI/server conformance remain pending |
 
 **Exit gate:** complete cross-tenant HTTP matrix, contract tests, concurrency tests and independent security review. Unit fakes are not evidence of real DynamoDB behavior.
 
 ### Stage 2 — MCS tenant control plane and organisation onboarding
-**Status: Tenant API and two-person activation workflow implemented; MCS provider/network/audit integration remains.**
+**Status: Tenant API, two-person activation and durable audit history implemented; MCS provider/network and external audit forwarding remain.**
 
 | Batch | Work | Status |
 |---|---|---|
 | 2.1 | Tenant metadata schema, lifecycle states, conditional version changes and storage/request limits | IMPLEMENTED |
-| 2.2 | Internal MCS tenant-management authorization boundary | SEPARATE MCS JWT verifier with dedicated JWKS/issuer/audience and scope enforcement implemented; MCS issuer and private-network configuration pending |
+| 2.2 | Internal MCS tenant-management authorization boundary | SEPARATE MCS JWT verifier with dedicated JWKS/issuer/audience and scope enforcement implemented; transactional tenant audit items and bounded audit-history API implemented; MCS issuer/private-network deployment pending |
 | 2.3 | Authenticated operator workflow for provision, activate, suspend, resume and deletion-pending | IMPLEMENTED — separate internal HTTP listener, tenant provision/read/status routes, verified MCS JWT and optimistic concurrency; private deployment pending |
-| 2.4 | Organisation review, service-plan approval, region/retention/quota assignment and operator audit | PARTIAL — region/retention/quotas assigned at provision; independent two-person activation and audit callback implemented; legal/service-plan review and durable MCS audit sink remain |
-| 2.5 | Server-side application registration and credential issuance integration with DII/approved issuer | MIS↔DII token/tenant-binding contract documented; actual DII registration, credential lifecycle and non-production issuer integration pending |
+| 2.4 | Organisation review, service-plan approval, region/retention/quota assignment and operator audit | PARTIAL — region/retention/quotas assigned at provision; independent two-person activation and transactional audit history implemented; legal/service-plan review, MCS support workflow and external audit forwarding remain |
+| 2.5 | Server-side application registration and credential issuance integration with DII/approved issuer | CROSS-DIVISION CONTRACT DOCUMENTED; DII (MIVC) owns identity/application/tenant binding and authorization, MAS owns authentication/token issuance per its charter. DII/MAS issuer ownership ADR, real API contract and non-production integration pending; no endpoint invented |
 | 2.6 | Customer onboarding/support hand-off and tenant lifecycle runbook | ONBOARDING/OPERATIONS RUNBOOK IMPLEMENTED; MCS support tooling, ownership and durable audit integration pending |
 
 **Exit gate:** an authorised MCS operator can onboard and manage a tenant end-to-end without direct database edits or customer-controlled tenant identifiers.
@@ -132,18 +132,18 @@ Approved direction:
 |---|---|---|
 | 4.1 | Lifecycle evaluator: trusted activity, MCS approval, legal hold, retention expiry and raw-document exclusion | IMPLEMENTED |
 | 4.2 | Record activity tracking, complete Query-only inventory and verified suspended-tenant activity backfill | IMPLEMENTED |
-| 4.3 | MCS lifecycle policy resolver and two-person policy approval domain module | DOMAIN MODULE IMPLEMENTED; dedicated lifecycle-policy HTTP route and MCS operator integration remain |
+| 4.3 | MCS lifecycle policy resolver and two-person policy approval domain module | IMPLEMENTED — private MCS lifecycle-policy submission/approval routes, distinct scopes, two-person approval and transactional policy audit; deployment remains pending |
 | 4.4 | Durable lifecycle operation ledger and resumable copy/verify/commit orchestration | IMPLEMENTED and tested |
 | 4.5 | S3 Glacier object adapter: hashed object references, SSE-KMS, checksums, metadata verification and restore request/status helpers | IMPLEMENTED as adapter; bucket/KMS/IAM configuration not provisioned or verified |
 | 4.6 | DynamoDB source transition adapter, atomic source marker/archive-manifest and guarded cleanup | IMPLEMENTED — source cleanup requires configured archive read/rehydration capability, verified destination/manifest, live lease and suspended tenant; resumable SOURCE_RETAINED state if gate is off |
 | 4.7 | Durable restore ledger, tenant-authorized restore API/status endpoint and standalone leased restore worker | IMPLEMENTED; CI verified |
-| 4.8 | Warm DynamoDB Standard-IA repository, movement adapter and reconciliation | IMPLEMENTED — atomic hot→warm pointer move, verified GET/list read-through and warm→hot rehydration; Standard-IA table/IaC and AWS qualification pending |
+| 4.8 | Warm DynamoDB Standard-IA repository, movement adapter and reconciliation | IMPLEMENTED — atomic hot→warm pointer move, verified GET/list read-through and warm→hot rehydration; AWS inspection confirms no warm table exists; Standard-IA table/IaC and AWS qualification pending |
 | 4.9 | Archive-aware GET/list routing and customer-visible restored-record read path | IMPLEMENTED — HOT/WARM/ARCHIVE_PENDING/ARCHIVED projections; Instant Retrieval direct reads; Flexible/Deep Archive returns explicit restore_required until available |
 | 4.10 | Safe warm/cold rehydration, version conflict handling and temporary restored-copy expiry/cleanup worker | WARM AND COLD REHYDRATION IMPLEMENTED with digest/version/tenant checks and transactional manifest update; restore-expiry cleanup worker remains |
 | 4.11 | Retrieval tier/cost estimate and customer disclosure before any billable retrieval | NOT IMPLEMENTED |
-| 4.12 | Enable source payload cleanup only after archive reads, rehydration, restore expiry and recovery tests pass | GUARDED CLEANUP IMPLEMENTED; production opt-in remains gated on restore-expiry cleanup, AWS integration, failure recovery and cost disclosure |
+| 4.12 | Enable source payload cleanup only after archive reads, rehydration, restore expiry and recovery tests pass | GUARDED CLEANUP IMPLEMENTED; `MIS_ARCHIVE_READS_ENABLED` remains off. AWS inspection found no MIS archive bucket/KMS or warm table; production opt-in remains gated on provisioning approval, restore-expiry cleanup, AWS integration, failure recovery and cost disclosure |
 
-**Critical safety state:** cold cleanup is controlled by `MIS_ARCHIVE_READS_ENABLED=true` in the separate transition worker. Without the flag or archive-read adapter, source payload is retained and the durable operation remains SOURCE_COMMITTED (SOURCE_RETAINED), not COMPLETED. With the gate enabled, cleanup requires verified S3 destination/manifest, active lease and suspended tenant; it atomically removes only the data field and leaves an ARCHIVED pointer. Customer GET/list resolves that pointer through the archive manifest and S3 adapter; Flexible/Deep Archive requires an unexpired restore. Production use remains blocked pending AWS integration, restore-expiry cleanup, cost disclosure and failure-injection tests.
+**Critical safety state:** cold cleanup is controlled by `MIS_ARCHIVE_READS_ENABLED=true` in the separate transition worker. Without the flag or archive-read adapter, source payload is retained and the durable operation remains SOURCE_COMMITTED (SOURCE_RETAINED), not COMPLETED. With the gate enabled, cleanup requires verified S3 destination/manifest, active lease and suspended tenant; it atomically removes only the data field and leaves an ARCHIVED pointer. Customer GET/list resolves that pointer through the archive manifest and S3 adapter; Flexible/Deep Archive requires an unexpired restore. The 2026-12-13 read-only AWS baseline confirms the hot table and its PITR/deletion protection, but no warm table, MIS archive bucket or MIS-specific KMS alias exists. Do not enable cleanup until dedicated resources/IAM are approved and deployed, the customer API archive read path is live, and restore-expiry/cost/recovery tests pass.
 
 **Exit gate:** hot/warm/cold movement, restore and customer read behavior are end-to-end tested with crash recovery, integrity checks, version conflict handling and no data loss. No live Glacier retrievals until approved.
 
@@ -167,12 +167,12 @@ Approved direction:
 
 | Batch | Work | Status |
 |---|---|---|
-| 6.1 | Reconcile reported DynamoDB table/settings and import reviewed IaC | NOT STARTED — table existence/configuration remains user-reported, not verified here |
-| 6.2 | Dedicated workload identity, least-privilege IAM, KMS, TLS and key rotation | NOT STARTED |
-| 6.3 | S3 bucket policy, versioning/retention, KMS policy, logging and Glacier controls | NOT STARTED |
+| 6.1 | Reconcile DynamoDB table/settings and import reviewed IaC | HOT TABLE VERIFIED READ-ONLY — ACTIVE, eu-north-1, PK/SK String, PAY_PER_REQUEST, STANDARD, deletion protection on, PITR enabled 35 days, TTL disabled, 0 items; IaC import and real integration qualification pending |
+| 6.2 | Dedicated workload identity, least-privilege IAM, KMS, TLS and key rotation | NOT STARTED — DescribeTable returned no explicit SSEDescription and no MIS-specific KMS alias was found; dedicated CMK/workload IAM and policy review required before production |
+| 6.3 | S3 bucket policy, versioning/retention, KMS policy, logging and Glacier controls | NOT STARTED — no MIS archive bucket or MIS-specific KMS alias found; do not reuse the MTS production artifact bucket |
 | 6.4 | API hosting, private networking, gateway/WAF, distributed rate limiting and health/readiness | NOT STARTED |
 | 6.5 | Central logs, audit retention, metrics, alerts, cost budgets and abuse monitoring | NOT STARTED |
-| 6.6 | PITR/backup, restore drills, RTO/RPO, disaster recovery and incident runbooks | NOT STARTED |
+| 6.6 | PITR/backup, restore drills, RTO/RPO, disaster recovery and incident runbooks | PARTIAL — hot table PITR enabled with 35-day window and deletion protection enabled; restore drills, RTO/RPO, cross-tier backup and DR qualification pending |
 | 6.7 | SAST, dependency/secret/container scanning, SBOM/provenance, DAST and penetration test | PARTIAL — CI typecheck/build/test exists; security pipeline and independent testing pending |
 | 6.8 | Load, failure injection, throttling, resilience and cost qualification | NOT STARTED |
 
@@ -210,11 +210,11 @@ Approved direction:
 
 Only work on the next incomplete batch in Programme 1, in this order:
 
-1. **Stage 0:** documentation and PR dependency review are complete; canonical workspace acceptance still depends on the PR #5 → PR #6 merge sequence and explicit approval.
-2. **Stage 1:** run the new exact-head CI/DynamoDB Local suite; finish OpenAPI/server conformance, rate-limit design and isolated AWS test plan.
-3. **Stage 2:** connect the MCS JWT issuer/private listener/audit sink, complete organisation review and integrate DII's actual application-registration workflow.
+1. **Stage 0:** docs/PR reconciliation is complete; canonical workspace acceptance still depends on PR #5 → PR #6 merge sequence and explicit approval.
+2. **Stage 1:** DynamoDB Local and JWT/JWKS tests are passing. Complete OpenAPI/server conformance and distributed throttling design; real AWS writes/integration tests require explicit approval.
+3. **Stage 2:** resolve the DII/MAS issuer ownership ADR, connect the approved MCS issuer/private listener/audit forwarding, and complete the external organisation review/support workflow.
 4. **Stage 3:** implement durable response replay/crash recovery; connect an approved usage sink, scheduler and MCS tenant inventory; add reconciliation/reporting.
-5. **Stage 4:** add restore-expiry cleanup, retrieval cost/disclosure, failure-injection and real AWS integration. Keep `MIS_ARCHIVE_READS_ENABLED` off in production until the customer read path and recovery are qualified.
+5. **Stage 4:** prepare dedicated warm table, S3 archive bucket and KMS key through reviewed IaC after approval; add restore-expiry cleanup, retrieval cost/disclosure, failure-injection and real AWS integration. Keep `MIS_ARCHIVE_READS_ENABLED` off until the customer read path and recovery are qualified.
 
 Do not start later-stage commercial or launch tasks while an earlier stage has unresolved safety dependencies.
 
