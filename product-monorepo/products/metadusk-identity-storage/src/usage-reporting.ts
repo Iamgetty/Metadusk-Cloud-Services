@@ -22,9 +22,11 @@ export class UsageReportingDataIntegrityError extends Error {
   }
 }
 
+export type TenantUsageStatus = "PROVISIONING" | "ACTIVE" | "SUSPENDED" | "DELETION_PENDING" | "DELETED";
+
 export interface TenantUsageReport {
   readonly tenantId: string;
-  readonly tenantStatus: string;
+  readonly tenantStatus: TenantUsageStatus;
   readonly month: string;
   readonly admittedRequests: number;
   readonly monthlyRequestLimit: number | null;
@@ -35,7 +37,7 @@ export interface TenantUsageReport {
 }
 
 interface UsageReportingSnapshot {
-  readonly tenantStatus: string;
+  readonly tenantStatus: TenantUsageStatus;
   readonly monthlyRequestLimit: number | null;
   readonly admittedRequests: number;
   readonly storageLimitBytes: number | null;
@@ -91,7 +93,7 @@ export class DynamoDbUsageReportingRepository implements UsageReportingRepositor
     if (!metadata.Item || metadata.Item.entityType !== "MIS_TENANT") {
       throw new UsageReportingTenantNotFoundError();
     }
-    if (typeof metadata.Item.status !== "string" || !metadata.Item.status) {
+    if (!["PROVISIONING", "ACTIVE", "SUSPENDED", "DELETION_PENDING", "DELETED"].includes(String(metadata.Item.status))) {
       throw new UsageReportingDataIntegrityError();
     }
 
@@ -117,7 +119,7 @@ export class UsageReportingService {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("month must use YYYY-MM.");
 
     const snapshot = await this.repository.get(tenantId, month);
-    if (typeof snapshot.tenantStatus !== "string" || !snapshot.tenantStatus) {
+    if (!["PROVISIONING", "ACTIVE", "SUSPENDED", "DELETION_PENDING", "DELETED"].includes(snapshot.tenantStatus)) {
       throw new UsageReportingDataIntegrityError();
     }
     const admittedRequests = nonNegativeInteger(snapshot.admittedRequests, "admittedRequests");
