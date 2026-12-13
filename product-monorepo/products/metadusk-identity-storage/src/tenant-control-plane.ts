@@ -16,6 +16,8 @@ export interface ProvisionTenantInput {
   readonly retentionDays: number;
   /** Maximum current record-data bytes; null means no configured storage cap. */
   readonly storageLimitBytes?: number | null;
+  /** Maximum admitted API requests per UTC calendar month; null means unlimited. */
+  readonly monthlyRequestLimit?: number | null;
 }
 
 export interface TenantMetadata {
@@ -24,6 +26,7 @@ export interface TenantMetadata {
   readonly region: string;
   readonly retentionDays: number;
   readonly storageLimitBytes: number | null;
+  readonly monthlyRequestLimit: number | null;
   readonly status: TenantStatus;
   readonly version: number;
   readonly createdAt: string;
@@ -67,6 +70,10 @@ function validateProvisionInput(input: ProvisionTenantInput): void {
       (!Number.isSafeInteger(input.storageLimitBytes) || input.storageLimitBytes < 1)) {
     throw new Error("storageLimitBytes must be a positive integer or null.");
   }
+  if (input.monthlyRequestLimit !== undefined && input.monthlyRequestLimit !== null &&
+      (!Number.isSafeInteger(input.monthlyRequestLimit) || input.monthlyRequestLimit < 1)) {
+    throw new Error("monthlyRequestLimit must be a positive integer or null.");
+  }
 }
 
 export class TenantControlPlaneService {
@@ -86,6 +93,7 @@ export class TenantControlPlaneService {
       region: input.region,
       retentionDays: input.retentionDays,
       storageLimitBytes: input.storageLimitBytes ?? null,
+      monthlyRequestLimit: input.monthlyRequestLimit ?? null,
       status: "PROVISIONING",
       version: 1,
       createdAt: timestamp,
