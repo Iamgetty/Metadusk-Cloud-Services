@@ -86,7 +86,8 @@ export interface StorageTransitionInput {
 export type StorageTransitionResult =
   | { readonly status: "BUSY" }
   | { readonly status: "CONFLICT" }
-  | { readonly status: "SOURCE_RETAINED"; readonly digest: string; readonly destinationRef: string; readonly sourcePayloadRetained: true }\n  | { readonly status: "COMPLETED"; readonly digest: string; readonly destinationRef: string };
+  | { readonly status: "SOURCE_RETAINED"; readonly digest: string; readonly destinationRef: string; readonly sourcePayloadRetained: true }
+  | { readonly status: "COMPLETED"; readonly digest: string; readonly destinationRef: string };
 
 export interface StorageTransitionProgress {
   copyStarted(): Promise<void>;
