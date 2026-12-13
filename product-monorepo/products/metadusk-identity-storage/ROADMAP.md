@@ -29,7 +29,38 @@ The canonical product workspace currently exists on the open PR branch, not yet 
 
 **Latest checked branch verification:** PR #6 head `5adac10b8b694ba59ae6e6969dfbaf9794e59a8e`; CI run #239 passed type-check, production build and tests. Earlier runs #231–#238 failed during the restore-worker iteration; #239 is the passing verification on the current head. CI success proves the repository checks only, not AWS integration or production readiness.
 
-## 3. Delivery stages and batches
+## 3. Three-programme delivery structure
+
+MIS is delivered through exactly three major programmes. The stage numbers remain intact as sub-stages for traceability; they are not separate parallel projects.
+
+| Programme | Included stages | Objective | Priority |
+|---|---|---|---|
+| **Programme 1 — Foundation and Core Platform** | **Stages 0–4** | Complete product/repository foundation, secure customer API and hot storage, tenant control plane, usage/quota reliability, and hot/warm/cold storage with safe archive reads and restore. | **ACTIVE — finish this programme first** |
+| **Programme 2 — Governance and Production Operations** | **Stages 5–6** | Complete retention/export/deletion/privacy governance, then production infrastructure, security, resilience, monitoring and operational qualification. | BLOCKED until Programme 1 exit |
+| **Programme 3 — Developer and Customer Launch** | **Stages 7–8** | Complete SDKs, customer/developer experience, commercial readiness, controlled pilot and launch. | BLOCKED until Programme 2 exit |
+
+### Programme 1 completion rule
+
+Stages 0, 1, 2, 3 and 4 are one continuous delivery commitment. We do not declare Programme 1 complete merely because each stage has some code. Every batch in stages 0–4 must reach its stated exit evidence, including tests, exact-head CI, documentation, integration qualification and operational dependencies. A stage can be marked complete only when all of its batches pass.
+
+Execution order within Programme 1:
+1. **Stage 0:** finish repository, PR and product/documentation consolidation.
+2. **Stage 1:** close customer API security/isolation and hot-store correctness.
+3. **Stage 2:** complete trusted MCS tenant provisioning and operator workflows.
+4. **Stage 3:** finish reliable metering, quotas, outbox delivery and reconciliation.
+5. **Stage 4:** complete warm tier, archive-aware reads, safe rehydration, expiry/cost controls and only then source cleanup.
+
+Do not begin Programme 2 or Programme 3 implementation while Programme 1 is incomplete, except for documenting dependencies that are necessary to finish Programme 1.
+
+### Programme gates
+
+- **Gate 1 — Programme 1 exit:** Stages 0–4 complete; core customer API, tenant operations, usage accounting and all storage tiers work end-to-end with tested recovery and no data-loss path.
+- **Gate 2 — Programme 2 exit:** Stages 5–6 complete; retention/export/deletion, production infrastructure, security review, backups, disaster recovery and operational readiness are qualified.
+- **Gate 3 — Programme 3 exit:** Stages 7–8 complete; supported SDKs, customer workflows, commercial terms, pilot acceptance and explicit launch approval are complete.
+
+---
+
+## 4. Delivery stages and batches
 
 Each batch has one bounded outcome. A batch is not complete merely because a type or interface exists. Completion requires implementation, relevant tests, exact-head CI, documentation alignment and its stated evidence. Do not reopen completed batches unless a new test, defect or changed requirement demonstrates a real gap.
 
@@ -175,9 +206,9 @@ Approved direction:
 
 **Exit gate:** explicit launch approval, no unresolved critical/high security findings, passing recovery exercises and operational metrics within approved limits.
 
-## 4. Immediate execution queue — no parallel wandering
+## 5. Immediate execution queue — Programme 1 only
 
-Only work on the next incomplete batch in this order:
+Only work on the next incomplete batch in Programme 1, in this order:
 
 1. **Repository consolidation:** finish this roadmap/doc alignment; keep PR #5 → PR #6 dependency and PR #4 out of the merge path.
 2. **Stage 1 close-out:** cross-tenant HTTP negative matrix, OpenAPI/server conformance and isolated DynamoDB integration test plan.
@@ -190,7 +221,7 @@ Only work on the next incomplete batch in this order:
 
 Do not start later-stage commercial or launch tasks while an earlier stage has unresolved safety dependencies.
 
-## 5. Current implementation inventory
+## 6. Current implementation inventory
 
 Implemented code families on PR #6:
 - Customer API/auth/domain: `api-server.ts`, `auth.ts`, `identity-record-service.ts`, `validation.ts`, `types.ts`.
@@ -203,7 +234,7 @@ Implemented code families on PR #6:
 
 The above is repository implementation, not a claim of live infrastructure. No production AWS setup, warm table, archive bucket, KMS key, IAM role, scheduler, sink, paid retrieval or deployment has been verified or created by this work.
 
-## 6. Completion and change-control rules
+## 7. Completion and change-control rules
 
 A batch is DONE only when:
 1. The code is in the canonical MIS workspace.
