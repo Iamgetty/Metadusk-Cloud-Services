@@ -14,7 +14,7 @@ function fakeClient() {
   const rows: Record<string, unknown>[] = [
     { PK: partition, SK: "RECORD#record_0001", entityType: "IDENTITY_RECORD", tenantId, identityId, recordId: "record_0001", createdAt: "2025-01-01T00:00:00.000Z", data: { private: "payload" } },
     { PK: partition, SK: "RECORD#record_0002", entityType: "IDENTITY_RECORD", tenantId, identityId, recordId: "record_0002", createdAt: "2025-02-01T00:00:00.000Z", data: { private: "payload" } },
-    { PK: partition, SK: "ACTIVITY#RECORD#record_0001", entityType: "MIS_RECORD_ACTIVITY", tenantId, identityId, recordId: "record_0001", lastActivityAt: "2026-10-01T00:00:00.000Z" },
+    { PK: partition, SK: "ACTIVITY#RECORD#record_0001", entityType: "MIS_RECORD_ACTIVITY", tenantId, identityId, recordId: "record_0001", lastActivityAt: "2026-10-01T00:00:00.000Z", lastActivityAtEpochMs: 1790812800000 },
   ];
   const calls: Array<Record<string, unknown>> = [];
   const client = {
@@ -123,7 +123,7 @@ test("rejects activity metadata that crosses tenant or identity boundaries", asy
             tenantId: "tnt_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             identityId,
             recordId: "record_0001",
-            lastActivityAt: "2026-10-01T00:00:00.000Z",
+            lastActivityAt: "2026-10-01T00:00:00.000Z", lastActivityAtEpochMs: 1790812800000,
           }],
         };
       }
