@@ -1,0 +1,62 @@
+# MIS Usage Metering and Quotas
+
+## Request accounting contract
+
+MIS counts **admitted API requests**, not only successful record operations. A request is admitted after bearer authentication, route matching and required request framing have passed, immediately before its record operation is invoked. An admitted request consumes one unit even if the subsequent record operation fails (for example, because a record does not exist or an optimistic version is stale). Health checks, unauthenticated requests, unmatched routes, unsupported methods and requests rejected by the in-process IP limiter are not admitted.
+
+The client should send a stable `X-Request-ID` for retries. MIS persists that ID as the tenant-scoped idempotency key. A repeat with the same tenant, ID, operation, fingerprint and UTC month is not counted again. Safe reads (`record.read`, `record.list`, `record.restore.status`) are executed again and return the current read result; duplicate mutations and restore requests return `409 request_already_admitted`. A reused ID for another operation/month or with a different fingerprint is rejected as an idempotency conflict. MIS does not yet persist/replay the original HTTP response, so clients should retrieve current resource state after this response rather than blindly retrying a mutation with a new ID.
+
+## Atomic admission and durable outbox
+
+Each admission is one DynamoDB `TransactWriteItems` operation against the existing MIS table:
+
+1. Conditionally put `USAGE_EVENT#<request-id>` with `deliveryStatus=PENDING`, operation, tenant, UTC month and admission timestamp.
+2. Condition-check tenant metadata is still `ACTIVE`, at the version read for admission, and its monthly request limit has not changed.
+3. Atomically increment `USAGE#YYYY-MM`, conditioned on the current count being below the configured monthly limit (or no limit being configured).
+
+The event and counter either both commit or neither commits. Concurrent requests cannot oversubscribe a configured monthly limit. A retry with the same request ID cannot increment the counter twice. If the usage store is unavailable, the API fails closed and does not invoke the record operation. This replaces the previous best-effort post-operation metering path and removes its silent usage-gap failure mode.
+
+The monthly limit is configured by MCS in tenant metadata as `monthlyRequestLimit`; null means unlimited. It is not customer-controlled. Existing tenant metadata without this attribute is treated as unlimited for compatibility until MCS explicitly assigns a limit. The month boundary is UTC and is derived from the admission timestamp.
+
+The persisted `PENDING` usage event is the durable outbox/ledger record. The monthly aggregate is updated in the same transaction, so the core quota count does not depend on a separate asynchronous worker. A leased at-least-once worker primitive is implemented in `src/usage-outbox.ts`. It queries each tenant's event partition, claims due events with conditional leases, increments delivery attempts, marks successful deliveries `DELIVERED`, and releases failed deliveries with bounded exponential retry delay. An expired `PROCESSING` lease can be reclaimed after a worker crash. Failed deliveries use exponential retry delay and move to terminal `DEAD_LETTER` after the configured maximum attempts (default 12). An MCS operator with `mcs.mis.usage.deadletter.replay` may explicitly replay a dead-letter event; the event is reset to PENDING with attempts reset and an audit item is written in the same DynamoDB transaction. The worker deliberately accepts an injected sink; the generic HTTPS adapter exists, but no approved downstream endpoint or scheduler is configured. Every sink MUST deduplicate by the composite `(tenantId,eventId)`, because a crash after sink acceptance but before the `DELIVERED` update can cause redelivery. The worker never increments the monthly admission counter.
+
+## Usage keys
+
+- Monthly admitted request count: `PK=TENANT#<tenant-id>`, `SK=USAGE#YYYY-MM`.
+- Current stored record payload bytes: `PK=TENANT#<tenant-id>`, `SK=USAGE#STORAGE`.
+- Durable usage/outbox event: `PK=TENANT#<tenant-id>`, `SK=USAGE_EVENT#<request-id>`.
+
+Internal usage events contain tenant ID, operation name, timestamp, request ID, UTC month, delivery status, storage byte delta and an internal SHA-256 request fingerprint used only for idempotency conflict detection. The downstream sink receives a deliberately smaller projection: tenant ID, event ID, operation, timestamp, UTC month and storage byte delta. The request fingerprint, worker attempts/leases, identity record payloads, document contents, email addresses, phone numbers, government identifiers, tokens and credentials are never sent to the sink.
+
+## Storage accounting and quotas
+
+Storage-byte accounting is independent from request counting. Record create, update and delete use DynamoDB transactions that couple the record mutation with the storage-byte aggregate. Each transaction condition-checks the tenant metadata version, ACTIVE lifecycle state and configured storage limit. Positive storage deltas are admitted only when the resulting aggregate remains within the configured limit; updates account for the difference between old and new payload sizes; deletes release the exact stored payload bytes. Concurrent writes cannot both consume the same remaining capacity.
+
+A tenant with no configured storage limit has no storage cap. Tenant provisioning accepts an explicit `storageLimitBytes` value or null. New tenants begin with no records and therefore a zero storage aggregate. Before activating any tenant that already has records, MCS must reconcile the existing record payload bytes and initialize `USAGE#STORAGE`. Existing tenants without verified aggregate initialization must not be activated for writes.
+
+## Reconciliation
+
+An internal reconciliation service is implemented in `src/storage-reconciliation.ts`. It rebuilds `USAGE#STORAGE` from record payloads using partition-key `Query` operations only; it never uses a table Scan or requires a new index.
+
+Safety requirements:
+1. MCS supplies the complete identity ID inventory for the tenant and explicitly attests that the inventory is verified. MIS cannot infer identities omitted from the supplied inventory.
+2. The tenant must be `SUSPENDED`. Normal record writes require `ACTIVE`, so suspension prevents concurrent mutations while reconciliation runs.
+3. The service reads the tenant metadata version before querying and condition-checks the same `SUSPENDED` status and version in the final transaction.
+4. Dry-run mode (`apply: false`) calculates and returns the byte total without writing.
+5. Apply mode conditionally replaces the aggregate only if the previous aggregate value is unchanged. A conflict stops the operation; it must be retried from a fresh dry run.
+6. MCS reviews the calculated record count and byte total before transitioning the tenant back to `ACTIVE`.
+
+## Operations and current limitations
+
+- Monitor transaction cancellation, throttling, admission failures, aggregate drift and negative-storage invariant failures.
+- Reconcile the storage aggregate against record metadata periodically.
+- Do not create new DynamoDB tables or indexes for this stage; the existing table's primary key supports these records.
+- IAM requires `dynamodb:GetItem` and `dynamodb:TransactWriteItems` for request admission, plus `dynamodb:Query` and `dynamodb:UpdateItem` for the leased outbox worker, in addition to the record API actions. Scope permissions to the exact MIS table ARN.
+- Write operations still do not persist/replay their original HTTP response. Duplicate write requests return `409 request_already_admitted`; safe read retries are re-executed without incrementing usage twice.
+- The generic HTTPS sink adapter and audited dead-letter replay service are implemented. The replay operation is exposed through the private MCS control-plane listener. An approved endpoint/credential, scheduler/tenant-inventory source, stuck-event alerting and operational dashboards remain outstanding. The worker defaults to 12 attempts with a one-second exponential base capped at one hour; MCS must approve these defaults and define poison-event handling before production use.
+- Request admission is now a hard quota boundary; commercial billing, invoice generation and payment collection are not implemented or approved.
+
+
+## Monthly request-counter reconciliation
+
+`UsageReconciliationService` compares a tenant's monthly `successfulRequests` counter with the count of durable `USAGE_EVENT#` items for that UTC month. It uses a tenant-partition Query with pagination (never a table Scan). Both preview and apply require the tenant to be SUSPENDED and the caller to have the MCS-only `mcs.mis.usage.reconcile` scope. Apply is a conditional transaction checking the exact tenant metadata version and expected old counter before replacing only `successfulRequests`; storage-byte accounting is not changed. A repeated reconciliation is idempotent. Applied reconciliations write an immutable tenant-scoped audit item in the same transaction as the counter repair. The service is exposed only through the private MCS control-plane listener at `POST /internal/v1/tenants/{tenantId}/usage/reconcile`; it is not part of the customer API. No scheduler is configured.

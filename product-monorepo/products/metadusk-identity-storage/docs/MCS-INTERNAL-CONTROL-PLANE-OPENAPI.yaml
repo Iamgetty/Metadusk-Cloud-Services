@@ -1,0 +1,65 @@
+openapi: 3.1.0
+info:
+  title: MIS Private MCS Control Plane
+  version: 0.1.0
+  description: Private operator/workload API. Never expose on the public customer API listener.
+servers:
+  - url: https://mis-control-plane.internal
+    description: Private network placeholder; no production endpoint is provisioned.
+security:
+  - mcsBearer: []
+paths:
+  /internal/v1/tenants/{tenantId}/usage/reconcile:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      operationId: reconcileTenantMonthlyUsage
+      description: Preview or apply monthly request-counter reconciliation. Both modes require a SUSPENDED tenant and the mcs.mis.usage.reconcile scope. Apply writes a transactional audit record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [month]
+              properties:
+                month: { type: string, pattern: '^\\d{4}-(0[1-9]|1[0-2])$' }
+                apply: { type: boolean, default: false }
+      responses:
+        '200': { description: Reconciliation preview or applied result }
+        '400': { description: Invalid tenant, month or body }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS usage reconciliation scope required }
+        '409': { description: Tenant not suspended or optimistic concurrency conflict }
+        '503': { description: Reconciliation service unavailable }
+  /internal/v1/tenants/{tenantId}/usage-events/{eventId}/replay:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - in: path
+        name: eventId
+        required: true
+        schema: { type: string, minLength: 12, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' }
+    post:
+      operationId: replayUsageDeadLetter
+      description: Reset a DEAD_LETTER usage event to PENDING. The replay and immutable audit item are committed in one DynamoDB transaction. Requires mcs.mis.usage.deadletter.replay.
+      responses:
+        '202': { description: Replay accepted }
+        '400': { description: Invalid tenant or event ID }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS usage dead-letter replay scope required }
+        '409': { description: Event is not currently DEAD_LETTER }
+        '503': { description: Replay service unavailable }
+components:
+  securitySchemes:
+    mcsBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Separate MCS issuer, audience and JWKS from customer API JWTs.
+  parameters:
+    TenantId:
+      in: path
+      name: tenantId
+      required: true
+      schema: { type: string, pattern: '^tnt_[A-Za-z0-9_-]{16,80}$' }

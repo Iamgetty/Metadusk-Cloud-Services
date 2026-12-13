@@ -1,0 +1,44 @@
+name: MIS product checks
+
+on:
+  pull_request:
+    paths:
+      - "product-monorepo/products/metadusk-identity-storage/**"
+      - ".github/workflows/mis-product-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "product-monorepo/products/metadusk-identity-storage/**"
+      - ".github/workflows/mis-product-ci.yml"
+
+jobs:
+  mis-core:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: product-monorepo/products/metadusk-identity-storage
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: npm install
+      - name: Type-check
+        run: npm run typecheck
+      - name: Build production output
+        run: npm run build
+      - name: Start ephemeral DynamoDB Local
+        run: docker run -d --rm --name mis-dynamodb-local -p 8000:8000 amazon/dynamodb-local:latest -jar DynamoDBLocal.jar -sharedDb
+      - name: Wait for DynamoDB Local
+        run: |
+          for attempt in {1..30}; do
+            node -e "fetch('http://127.0.0.1:8000').then(() => process.exit(0)).catch(() => process.exit(1))" && exit 0
+            sleep 1
+          done
+          docker logs mis-dynamodb-local
+          exit 1
+      - name: Run tests
+        env:
+          MIS_DYNAMODB_LOCAL_ENDPOINT: http://127.0.0.1:8000
+        run: npm test

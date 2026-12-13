@@ -1,0 +1,269 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { authenticateMcsBearer, AuthenticationError, type TokenVerifier } from "./auth.js";
+import {
+  TenantAuthorizationError,
+  TenantConflictError,
+  TenantControlPlaneService,
+  TenantNotFoundError,
+  type ProvisionTenantInput,
+  type TenantAuditEvent,
+  type TenantStatus,
+} from "./tenant-control-plane.js";
+import {
+  DynamoDbLifecyclePolicyControlPlane,
+  LifecyclePolicyAuthorizationError,
+  LifecyclePolicyConflictError,
+  type SubmitLifecyclePolicyInput,
+} from "./lifecycle-policy-control-plane.js";
+import type { UsageDeadLetterReplayService } from "./usage-outbox.js";
+import type { UsageReconciliationService } from "./usage-reconciliation.js";
+
+const MAX_BODY_BYTES = 16 * 1024;
+const TENANT_ID = /^tnt_[A-Za-z0-9_-]{16,80}$/;
+
+function respond(response: ServerResponse, status: number, body: unknown): void {
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  response.end(JSON.stringify(body));
+}
+
+async function readBody(request: IncomingMessage): Promise<unknown> {
+  const contentType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+  if (contentType !== "application/json") throw Object.assign(new Error("Content-Type must be application/json."), { statusCode: 400 });
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += bytes.length;
+    if (size > MAX_BODY_BYTES) throw Object.assign(new Error("Request body too large."), { statusCode: 413 });
+    chunks.push(bytes);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw Object.assign(new Error("Request body must be valid JSON."), { statusCode: 400 });
+  }
+}
+
+function exactObject(value: unknown, allowed: readonly string[]): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw Object.assign(new Error("Request body must be an object."), { statusCode: 400 });
+  }
+  const object = value as Record<string, unknown>;
+  if (Object.keys(object).some((key) => !allowed.includes(key))) {
+    throw Object.assign(new Error("Request body contains unsupported fields."), { statusCode: 400 });
+  }
+  return object;
+}
+
+function statusFor(error: unknown): number {
+  if (error instanceof AuthenticationError) return 401;
+  if (error instanceof TenantAuthorizationError) return 403;
+  if (error instanceof TenantNotFoundError) return 404;
+  if (error instanceof TenantConflictError || error instanceof LifecyclePolicyConflictError) return 409;
+  if (error instanceof LifecyclePolicyAuthorizationError) return 403;
+  if (error && typeof error === "object" && "statusCode" in error && typeof error.statusCode === "number") return error.statusCode;
+  if (error instanceof Error && /scope is required|not authorized/.test(error.message)) return 403;
+  if (error instanceof Error && /must |is invalid|between /.test(error.message)) return 400;
+  return 500;
+}
+
+/**
+ * Separate MCS-only control-plane listener. Do not mount this server on the
+ * customer API listener. Deploy it behind private networking and MCS workload
+ * identity; the verifier uses a distinct issuer/audience/JWKS configuration.
+ */
+async function emitAudit(options: {
+  readonly audit?: (event: {
+    readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read";
+    readonly actorId: string;
+    readonly tenantId: string;
+    readonly timestamp: string;
+  }) => Promise<void>;
+}, event: {
+  readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read";
+  readonly actorId: string;
+  readonly tenantId: string;
+  readonly timestamp: string;
+}): Promise<void> {
+  try {
+    await options.audit?.(event);
+  } catch (error) {
+    // Tenant metadata and its audit event are committed atomically by the repository.
+    // This optional forwarder must not turn a successful mutation into an ambiguous 500.
+    process.stderr.write(JSON.stringify({
+      level: "error", component: "mis-internal-control-plane-audit-forwarder",
+      error: error instanceof Error ? error.message : "unknown",
+    }) + "\n");
+  }
+}
+
+export function createMisInternalControlPlaneServer(options: {
+  readonly tenants: TenantControlPlaneService;
+  readonly verifyMcsToken: TokenVerifier;
+  readonly lifecyclePolicies?: DynamoDbLifecyclePolicyControlPlane;
+  readonly usageDeadLetters?: UsageDeadLetterReplayService;
+  readonly usageReconciliation?: UsageReconciliationService;
+  readonly audit?: (event: {
+    readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read";
+    readonly actorId: string;
+    readonly tenantId: string;
+    readonly timestamp: string;
+  }) => Promise<void>;
+}): Server {
+  return createServer(async (request, response) => {
+    try {
+      const context = await authenticateMcsBearer(request.headers.authorization, options.verifyMcsToken);
+      const url = new URL(request.url ?? "/", "http://mis.internal");
+      if (request.method === "POST" && url.pathname === "/internal/v1/tenants") {
+        const body = exactObject(await readBody(request), [
+          "displayName", "region", "retentionDays", "storageLimitBytes", "monthlyRequestLimit",
+        ]) as unknown as ProvisionTenantInput;
+        const tenant = await options.tenants.provision(context, body);
+        await emitAudit(options, {
+          action: "tenant.provisioned", actorId: context.actorId,
+          tenantId: tenant.tenantId, timestamp: new Date().toISOString(),
+        });
+        response.setHeader("location", "/internal/v1/tenants/" + encodeURIComponent(tenant.tenantId));
+        respond(response, 201, { tenant });
+        return;
+      }
+
+      const usageReplayMatch = url.pathname.match(/^\/internal\/v1\/tenants\/([^/]+)\/usage-events\/([A-Za-z0-9_-]{12,128})\/replay$/);
+      if (request.method === "POST" && usageReplayMatch) {
+        if (!options.usageDeadLetters) {
+          respond(response, 503, { error: "usage_dead_letter_replay_unavailable" });
+          return;
+        }
+        const tenantId = decodeURIComponent(usageReplayMatch[1] ?? "");
+        const eventId = decodeURIComponent(usageReplayMatch[2] ?? "");
+        if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
+        const result = await options.usageDeadLetters.replay(context, tenantId, eventId);
+        respond(response, result.replayed ? 202 : 409, result);
+        return;
+      }
+
+      const usageReconcileMatch = url.pathname.match(/^\/internal\/v1\/tenants\/([^/]+)\/usage\/reconcile$/);
+      if (request.method === "POST" && usageReconcileMatch) {
+        if (!options.usageReconciliation) {
+          respond(response, 503, { error: "usage_reconciliation_unavailable" });
+          return;
+        }
+        const tenantId = decodeURIComponent(usageReconcileMatch[1] ?? "");
+        if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
+        const body = exactObject(await readBody(request), ["month", "apply"]);
+        if (typeof body.month !== "string" || (body.apply !== undefined && typeof body.apply !== "boolean")) {
+          throw Object.assign(new Error("month and optional boolean apply are required."), { statusCode: 400 });
+        }
+        const result = await options.usageReconciliation.reconcileTenant(context, tenantId, body.month, body.apply === true);
+        respond(response, 200, result);
+        return;
+      }
+
+      const statusMatch = url.pathname.match(/^\/internal\/v1\/tenants\/([^/]+)\/status$/);
+      if (request.method === "PATCH" && statusMatch) {
+        const tenantId = decodeURIComponent(statusMatch[1] ?? "");
+        if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
+        const body = exactObject(await readBody(request), ["status", "expectedVersion"]);
+        const statuses: readonly TenantStatus[] = ["ACTIVE", "SUSPENDED", "DELETION_PENDING", "DELETED"];
+        if (typeof body.status !== "string" || !statuses.includes(body.status as TenantStatus) ||
+            !Number.isSafeInteger(body.expectedVersion) || Number(body.expectedVersion) < 1) {
+          throw Object.assign(new Error("status and positive expectedVersion are required."), { statusCode: 400 });
+        }
+        const tenant = await options.tenants.transition(context, tenantId, body.status as TenantStatus, Number(body.expectedVersion));
+        await options.audit?.({
+          action: "tenant.status_changed", actorId: context.actorId,
+          tenantId, timestamp: new Date().toISOString(),
+        });
+        respond(response, 200, { tenant });
+        return;
+      }
+
+      const lifecyclePolicyMatch = url.pathname.match(
+        /^\/internal\/v1\/tenants\/([^/]+)\/identities\/([^/]+)\/records\/([^/]+)\/lifecycle-policy(\/approve)?$/,
+      );
+      if (request.method === "POST" && lifecyclePolicyMatch) {
+        if (!options.lifecyclePolicies) {
+          respond(response, 503, { error: "lifecycle_policy_control_plane_unavailable" });
+          return;
+        }
+        const tenantId = decodeURIComponent(lifecyclePolicyMatch[1] ?? "");
+        const identityId = decodeURIComponent(lifecyclePolicyMatch[2] ?? "");
+        const recordId = decodeURIComponent(lifecyclePolicyMatch[3] ?? "");
+        if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
+        const tenant = await options.tenants.get(context, tenantId);
+        if (tenant.status !== "ACTIVE" && tenant.status !== "SUSPENDED") throw new TenantConflictError();
+        const policyContext = { tenantId, subjectId: context.actorId, scopes: context.scopes };
+        if (lifecyclePolicyMatch[4] === "/approve") {
+          const body = exactObject(await readBody(request), ["expectedVersion"]);
+          if (!Number.isSafeInteger(body.expectedVersion) || Number(body.expectedVersion) < 1) {
+            throw Object.assign(new Error("A positive expectedVersion is required."), { statusCode: 400 });
+          }
+          const policy = await options.lifecyclePolicies.approve(policyContext, {
+            identityId, recordId, expectedVersion: Number(body.expectedVersion),
+          });
+          respond(response, 200, { policy });
+          return;
+        }
+        const body = exactObject(await readBody(request), [
+          "legalHold", "archivalApproved", "containsRawIdentityDocument",
+          "retentionExpiresAt", "expectedVersion",
+        ]) as unknown as SubmitLifecyclePolicyInput;
+        const policy = await options.lifecyclePolicies.submit(policyContext, {
+          ...body, identityId, recordId,
+        });
+        respond(response, 201, { policy });
+        return;
+      }
+
+      const auditMatch = url.pathname.match(/^\/internal\/v1\/tenants\/([^/]+)\/audit$/);
+      if (request.method === "GET" && auditMatch) {
+        const tenantId = decodeURIComponent(auditMatch[1] ?? "");
+        if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
+        const rawLimit = url.searchParams.get("limit");
+        const limit = rawLimit === null ? 25 : Number(rawLimit);
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+          throw Object.assign(new Error("limit must be between 1 and 100."), { statusCode: 400 });
+        }
+        const events: readonly TenantAuditEvent[] = await options.tenants.listAudit(context, tenantId, limit);
+        await emitAudit(options, {
+          action: "tenant.audit_read", actorId: context.actorId,
+          tenantId, timestamp: new Date().toISOString(),
+        });
+        respond(response, 200, { events });
+        return;
+      }
+
+      const tenantMatch = url.pathname.match(/^\/internal\/v1\/tenants\/([^/]+)$/);
+      if (request.method === "GET" && tenantMatch) {
+        const tenantId = decodeURIComponent(tenantMatch[1] ?? "");
+        if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
+        const tenant = await options.tenants.get(context, tenantId);
+        await options.audit?.({
+          action: "tenant.read", actorId: context.actorId,
+          tenantId, timestamp: new Date().toISOString(),
+        });
+        respond(response, 200, { tenant });
+        return;
+      }
+
+      respond(response, 404, { error: "not_found" });
+    } catch (error) {
+      const status = statusFor(error);
+      if (status >= 500) {
+        process.stderr.write(JSON.stringify({
+          level: "error", component: "mis-internal-control-plane",
+          error: error instanceof Error ? error.message : "unknown",
+        }) + "\n");
+      }
+      respond(response, status, {
+        error: status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "not_found" :
+          status === 409 ? "tenant_conflict" : status === 413 ? "payload_too_large" :
+          status === 400 ? "invalid_request" : "internal_error",
+      });
+    }
+  });
+}
