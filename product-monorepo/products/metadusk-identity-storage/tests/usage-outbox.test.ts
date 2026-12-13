@@ -54,6 +54,7 @@ test("claims pending event with a conditional lease and increments attempts", as
   assert.equal(claimed?.deliveryStatus, "PROCESSING");
   assert.match(sent?.input.ConditionExpression ?? "", /deliveryStatus = :pending/);
   assert.match(sent?.input.ConditionExpression ?? "", /leaseUntil <= :now/);
+  assert.match(sent?.input.ConditionExpression ?? "", /nextAttemptAt <= :now/);
   assert.match(sent?.input.UpdateExpression ?? "", /ADD attempts/);
 });
 
