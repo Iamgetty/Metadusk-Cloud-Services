@@ -7,6 +7,7 @@ import { DynamoDbUsageOutboxRepository } from "./usage-outbox.js";
 import { DynamoDbLifecycleOperationLedger } from "./lifecycle-operation-ledger.js";
 import { DynamoDbRecordActivityTracker } from "./record-activity.js";
 import { DynamoDbLifecyclePolicyMetadataResolver } from "./lifecycle-policy-resolver.js";
+import { DynamoDbLifecyclePolicyControlPlane } from "./lifecycle-policy-control-plane.js";
 import { DynamoDbStorageLifecycleInventory, type LifecyclePolicyMetadataResolver } from "./storage-lifecycle-inventory.js";
 import { DynamoDbTenantLifecycleStatusReader, StorageActivityBackfillService } from "./storage-activity-backfill.js";
 
@@ -80,4 +81,9 @@ export function createStorageActivityBackfillService(policyResolver: LifecyclePo
 /** Creates the MCS-approved record lifecycle policy resolver. */
 export function createLifecyclePolicyMetadataResolver() {
   return new DynamoDbLifecyclePolicyMetadataResolver(createDocumentClient(), requiredTableName());
+}
+
+/** Creates the internal MCS lifecycle policy authoring/approval control plane. */
+export function createLifecyclePolicyControlPlane() {
+  return new DynamoDbLifecyclePolicyControlPlane(createDocumentClient(), requiredTableName());
 }
