@@ -251,7 +251,7 @@ export function createMisInternalControlPlaneServer(options: {
         return;
       }
 
-      const usageReportMatch = url.pathname.match(/^\\/internal\\/v1\\/tenants\\/([^/]+)\\/usage$/);
+      const usageReportMatch = url.pathname.match(/^\/internal\/v1\/tenants\/([^/]+)\/usage$/);
       if (request.method === "GET" && usageReportMatch) {
         if (!options.usageReporting) {
           respond(response, 503, { error: "usage_reporting_unavailable" });
