@@ -94,6 +94,8 @@ export function createMisApiServer(options: {
   });
 
   const admitUsage = async (operation: MeteredOperation, context: AuthenticatedTenantContext, id: string) => {
+    const requiredScope = operation === "record.read" || operation === "record.list" ? "mis.records.read" : "mis.records.write";
+    if (!context.scopes.includes(requiredScope)) throw new Error(requiredScope.endsWith(".read") ? "Read scope is required." : "Write scope is required.");
     if (!options.usage) return;
     const result = await options.usage.admitRequest({
       eventId: id,
