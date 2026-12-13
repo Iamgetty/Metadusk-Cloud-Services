@@ -198,7 +198,7 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
                 SK: recordSort(recordId),
               },
               UpdateExpression: "SET storageState = :pending, archiveRef = :archiveRef, archiveDigest = :digest, archiveTransitionId = :transitionId, archiveStorageClass = :storageClass, archiveMarkedAt = :markedAt",
-              ConditionExpression: "#version = :expectedVersion AND (attribute_not_exists(archiveTransitionId) OR archiveTransitionId = :transitionId)",
+              ConditionExpression: "#version = :expectedVersion AND (attribute_not_exists(storageState) OR storageState = :hot) AND (attribute_not_exists(archiveTransitionId) OR archiveTransitionId = :transitionId)",
               ExpressionAttributeNames: { "#version": "version" },
               ExpressionAttributeValues: {
                 ":pending": "ARCHIVE_PENDING_CLEANUP",
@@ -208,6 +208,7 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
                 ":storageClass": lease.destination,
                 ":markedAt": timestamp,
                 ":expectedVersion": input.expectedVersion,
+                ":hot": "HOT",
               },
             },
           },
