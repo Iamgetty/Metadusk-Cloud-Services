@@ -45,7 +45,7 @@ test("cold read requires an unexpired Glacier restore before downloading", async
   const repository = new DynamoDbArchivedRecordRepository(
     {} as DynamoDBDocumentClient,
     "mis-table",
-    { async get() { return manifest({ state: "ARCHIVED", restoreAvailableUntil: undefined }); } },
+    { async get() { return manifest({ state: "ARCHIVED" }); } },
     { async readArchiveRecord() { reads += 1; return record; } } as never,
     () => new Date("2026-12-13T00:00:00.000Z"),
   );
@@ -69,7 +69,7 @@ test("Instant Retrieval records can be read without asynchronous restore", async
   const repository = new DynamoDbArchivedRecordRepository(
     {} as DynamoDBDocumentClient,
     "mis-table",
-    { async get() { return manifest({ storageClass: "S3_GLACIER_INSTANT_RETRIEVAL", state: "ARCHIVED", restoreAvailableUntil: undefined }); } },
+    { async get() { return manifest({ storageClass: "S3_GLACIER_INSTANT_RETRIEVAL", state: "ARCHIVED" }); } },
     { async readArchiveRecord() { return record; } } as never,
   );
   assert.deepEqual(await repository.readRecord(instantPointer), record);
