@@ -156,7 +156,7 @@ import {
   executeDurableStorageTransition,
   type LifecycleOperationLedgerPort,
 } from "../src/storage-transition.js";
-import type { LifecycleOperationStage } from "../src/lifecycle-operation-ledger.js";
+type LifecycleOperationStage = "REQUESTED" | "COPYING" | "DESTINATION_VERIFIED" | "SOURCE_COMMITTED" | "COMPLETED";
 
 function fakeLedger(initialStage: LifecycleOperationStage = "REQUESTED", busy = false) {
   let stage = initialStage;
@@ -166,12 +166,12 @@ function fakeLedger(initialStage: LifecycleOperationStage = "REQUESTED", busy = 
   const stages: LifecycleOperationStage[] = [stage];
   const ledger: LifecycleOperationLedgerPort = {
     async create() {
-      return { stage, digest, destinationRef };
+      return { stage, ...(digest === undefined ? {} : { digest }), ...(destinationRef === undefined ? {} : { destinationRef }) };
     },
     async claim() {
       if (busy || leased || stage === "COMPLETED") return null;
       leased = true;
-      return { operation: { stage, digest, destinationRef }, leaseId: "ledger_lease" };
+      return { operation: { stage, ...(digest === undefined ? {} : { digest }), ...(destinationRef === undefined ? {} : { destinationRef }) }, leaseId: "ledger_lease" };
     },
     async advance(input) {
       if (!leased || input.expectedStage !== stage) throw new Error("ledger stage conflict");
@@ -179,7 +179,7 @@ function fakeLedger(initialStage: LifecycleOperationStage = "REQUESTED", busy = 
       digest = input.digest ?? digest;
       destinationRef = input.destinationRef ?? destinationRef;
       stages.push(stage);
-      return { stage, digest, destinationRef };
+      return { stage, ...(digest === undefined ? {} : { digest }), ...(destinationRef === undefined ? {} : { destinationRef }) };
     },
     async release() {
       leased = false;
