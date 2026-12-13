@@ -22,6 +22,10 @@ class MemoryReviewRepository implements OrganisationReviewRepository {
     this.cases.set(review.reviewCaseId, review);
   }
   async get(id: string) { return this.cases.get(id) ?? null; }
+  async resubmit(review: OrganisationReviewCase, expectedVersion: number) {
+    if (this.cases.get(review.reviewCaseId)?.version !== expectedVersion) throw new OrganisationReviewConflictError();
+    this.cases.set(review.reviewCaseId, review);
+  }
   async decide(review: OrganisationReviewCase, expectedVersion: number) {
     if (this.cases.get(review.reviewCaseId)?.version !== expectedVersion) throw new OrganisationReviewConflictError();
     this.cases.set(review.reviewCaseId, review);
@@ -88,6 +92,21 @@ test("requires independent approval and persists only explicitly approved config
   assert.equal(approved.decisionBy, approver.actorId);
   assert.deepEqual(approved.approvedConfiguration, configuration);
   await assert.rejects(service.decide(approver, review.reviewCaseId, 1, "REJECTED", "Stale decision"), OrganisationReviewConflictError);
+});
+
+test("allows an information-requested case to be resubmitted with a new version", async () => {
+  const repository = new MemoryReviewRepository();
+  const service = new OrganisationReviewService(repository, () => new Date("2026-12-13T00:00:00.000Z"), () => "f".repeat(32));
+  const review = await service.submit(submitter, intake);
+  const needsInfo = await service.decide(approver, review.reviewCaseId, 1, "NEEDS_INFORMATION", "Please clarify residency.");
+  assert.equal(needsInfo.status, "NEEDS_INFORMATION");
+  const revised = await service.resubmit(submitter, review.reviewCaseId, 2, {
+    ...intake, residencyRequirement: "EU only, no cross-border transfer.",
+  });
+  assert.equal(revised.status, "IN_REVIEW");
+  assert.equal(revised.version, 3);
+  assert.equal(revised.intake.residencyRequirement, "EU only, no cross-border transfer.");
+  await assert.rejects(service.resubmit(submitter, review.reviewCaseId, 2, intake), OrganisationReviewConflictError);
 });
 
 test("does not allow approval to expand requested scopes or attach config to a non-approval decision", async () => {
