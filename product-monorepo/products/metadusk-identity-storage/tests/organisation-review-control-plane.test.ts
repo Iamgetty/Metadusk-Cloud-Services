@@ -84,7 +84,7 @@ test("requires independent approval and persists only explicitly approved config
   await assert.rejects(
     service.decide({ actorId: submitter.actorId, scopes: ["mcs.mis.organisations.approve"] },
       review.reviewCaseId, 1, "APPROVED", "Self approval", configuration),
-    OrganisationReviewConflictError,
+    OrganisationReviewAuthorizationError,
   );
   const approved = await service.decide(approver, review.reviewCaseId, 1, "APPROVED", "Approved after independent review.", configuration);
   assert.equal(approved.status, "APPROVED");
