@@ -382,3 +382,6 @@ Implemented on the current PR #6 branch:
 
 
 **Verification and integrity refinement:** S3 adapter now conforms to the transition repository port and validates expected record version, tenant/identity/record ownership, restored-object checksum/digest and SSE-KMS key. Glacier Deep Archive Expedited retrieval is rejected. CI run #202 passed on `19d4a67cce2d10ad1d2462a8da2d06699ac352d3` (type-check, production build and full tests).
+
+
+**Final S3 adapter verification:** CI run #208 passed on `77951f803bdaa1b53942e751b9552aef27266532` (type-check, production build and full test suite), including strict hashed archive-reference validation and Deep Archive retrieval-tier safeguards.
