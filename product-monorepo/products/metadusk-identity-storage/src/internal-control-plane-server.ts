@@ -64,6 +64,7 @@ function statusFor(error: unknown): number {
   if (error instanceof TenantConflictError || error instanceof LifecyclePolicyConflictError) return 409;
   if (error instanceof LifecyclePolicyAuthorizationError) return 403;
   if (error && typeof error === "object" && "statusCode" in error && typeof error.statusCode === "number") return error.statusCode;
+  if (error instanceof Error && /scope is required|not authorized/.test(error.message)) return 403;
   if (error instanceof Error && /must |is invalid|between /.test(error.message)) return 400;
   return 500;
 }
