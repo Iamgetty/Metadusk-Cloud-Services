@@ -33,11 +33,7 @@ export class DynamoDbRecordActivityTracker implements RecordActivityTracker {
   }
 
   async recordActivity(input: RecordActivityInput): Promise<void> {
-    for (const [name, value] of Object.entries(input)) {
-      if (!value.trim()) throw new Error(name + " is required.");
-    }
-    const timestamp = Date.parse(input.occurredAt);
-    if (!Number.isFinite(timestamp)) throw new Error("occurredAt must be a valid timestamp.");
+    const timestamp = this.validateInput(input);
     const epochMs = timestamp;
     try {
       await this.client.send(new UpdateCommand({
