@@ -10,6 +10,7 @@ import { DynamoDbArchivedRecordRepository } from "./dynamodb-archived-record.js"
 import { DynamoDbTenantMetadataRepository, TenantControlPlaneService } from "./tenant-control-plane.js";
 import { DynamoDbUsageRepository } from "./usage-metering.js";
 import { DynamoDbUsageOutboxRepository, UsageOutboxRunner, type UsageEventSink } from "./usage-outbox.js";
+import { DynamoDbUsageReconciliationRepository, UsageReconciliationService } from "./usage-reconciliation.js";
 import { DynamoDbLifecycleOperationLedger } from "./lifecycle-operation-ledger.js";
 import { DynamoDbRecordActivityTracker } from "./record-activity.js";
 import { DynamoDbLifecyclePolicyMetadataResolver } from "./lifecycle-policy-resolver.js";
@@ -237,4 +238,12 @@ export function createMcsUsageOutboxRunner() {
 /** Creates the explicit MCS-scheduled restore-expiry ledger worker. */
 export function createStorageRestoreExpiryWorker() {
   return new StorageRestoreExpiryWorker(createStorageRestoreLedger());
+}
+
+
+/** Creates the MCS-only monthly request usage reconciliation service. */
+export function createUsageReconciliationService() {
+  return new UsageReconciliationService(
+    new DynamoDbUsageReconciliationRepository(createDocumentClient(), requiredTableName()),
+  );
 }
