@@ -4,6 +4,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { createMisApiServer } from "../src/api-server.js";
 import { RecordTransitionInProgressError } from "../src/dynamodb-identity-record-repository.js";
+import { ArchiveRestoreRequiredError } from "../src/dynamodb-archived-record.js";
 import { IdentityRecordService } from "../src/identity-record-service.js";
 import type { IdentityRecord, IdentityRecordRepository, PutRecordCommand } from "../src/types.js";
 
@@ -328,4 +329,29 @@ test("HTTP API enforces tenant isolation for GET, list, update and delete", asyn
   const ownerRecord = await ownerRead.json() as IdentityRecord;
   assert.equal(ownerRecord.tenantId, tenantA);
   assert.deepEqual(ownerRecord.data, { displayName: "Tenant A private" });
+});
+
+test("GET returns an explicit restore_required response for a cold Glacier record", async (t) => {
+  class ArchiveRequiredRepository extends TestRepository {
+    override async get(): Promise<IdentityRecord | null> {
+      throw new ArchiveRestoreRequiredError();
+    }
+  }
+  const server = createMisApiServer({
+    service: new IdentityRecordService(new ArchiveRequiredRepository()),
+    verifyToken: async () => ({
+      sub: "client_app_01",
+      tenant_id: "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      scope: "mis.records.read",
+    }),
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address() as AddressInfo;
+  const response = await fetch(`http://127.0.0.1:${address.port}/v1/identities/identity_0001/records/record_0001`, {
+    headers: { authorization: "Bearer valid", "x-request-id": "req_archive_read_01" },
+  });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json() as { error: string }).error, "restore_required");
 });
