@@ -9,6 +9,30 @@ servers:
 security:
   - mcsBearer: []
 paths:
+  /internal/v1/tenants:
+    post:
+      operationId: provisionTenantOutsideOrganisationReview
+      description: Exceptional operator-only tenant provisioning. Normal customer onboarding must use an approved organisation review and the review provision route. Requires both mcs.mis.tenants.manage and mcs.mis.tenants.provision.unreviewed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [displayName, region, retentionDays]
+              properties:
+                displayName: { type: string, minLength: 2, maxLength: 160 }
+                region: { type: string, pattern: '^[a-z]{2}-[a-z]+-\d$' }
+                retentionDays: { type: integer, minimum: 1, maximum: 3650 }
+                storageLimitBytes: { type: [integer, 'null'], minimum: 1 }
+                monthlyRequestLimit: { type: [integer, 'null'], minimum: 1 }
+      responses:
+        '201': { description: Tenant provisioned in PROVISIONING state }
+        '400': { description: Invalid provisioning input }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: Both tenant management and exceptional provisioning scopes are required }
+        '409': { description: Tenant identifier conflict }
   /internal/v1/organisation-reviews:
     post:
       operationId: submitOrganisationReview
