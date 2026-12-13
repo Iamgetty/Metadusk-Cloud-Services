@@ -148,8 +148,20 @@ export function createS3GlacierArchiveObjectStore() {
  * Source payload cleanup remains blocked until API archive-read routing ships.
  */
 export function createStorageTransitionRepository() {
+  const client = createDocumentClient();
+  const tableName = requiredTableName();
   const archive = createS3GlacierArchiveObjectStore();
-  return new DynamoDbStorageTransitionRepository(createDocumentClient(), requiredTableName(), archive);
+  // Explicit opt-in only after the customer API is deployed with the same
+  // archive reader configuration. Otherwise the worker retains the hot payload.
+  const archiveReads = process.env.MIS_ARCHIVE_READS_ENABLED === "true"
+    ? new DynamoDbArchivedRecordRepository(
+        client,
+        tableName,
+        new DynamoDbArchiveManifestRepository(client, tableName),
+        archive,
+      )
+    : undefined;
+  return new DynamoDbStorageTransitionRepository(client, tableName, archive, undefined, archiveReads);
 }
 
 
