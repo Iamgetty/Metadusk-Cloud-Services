@@ -7,7 +7,7 @@ import {
   DynamoDBClient,
   waitUntilTableExists,
 } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbIdentityRecordRepository } from "../src/dynamodb-identity-record-repository.js";
 import { DynamoDbTenantMetadataRepository, TenantControlPlaneService } from "../src/tenant-control-plane.js";
 import { DynamoDbUsageReconciliationRepository, UsageReconciliationService } from "../src/usage-reconciliation.js";
@@ -233,6 +233,17 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
   assert.equal(repaired.applied, true);
   assert.equal(repaired.eventCount, 1);
   assert.equal((await usage.get(tenantId, "2026-12")).successfulRequests, 1);
+  const reconciliationAudit = await document.send(new QueryCommand({
+    TableName: hotTable,
+    KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+    ExpressionAttributeValues: {
+      ":pk": `TENANT#${tenantId}`,
+      ":prefix": "USAGE_RECONCILIATION#2026-12#",
+    },
+    ConsistentRead: true,
+  }));
+  assert.equal(reconciliationAudit.Items?.length, 1);
+  assert.equal(reconciliationAudit.Items?.[0]?.appliedBy, "mcs_usage_auditor");
   const clean = await reconciliation.reconcileTenant(mcsUsageOperator, tenantId, "2026-12");
   assert.equal(clean.drift, 0);
   await assert.rejects(
