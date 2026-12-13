@@ -49,7 +49,7 @@ export function tenantContextFromClaims(
       ? rawScopes.split(/\s+/).filter(Boolean)
       : [];
 
-  if (!tenantId || !subjectId) {
+  if (!tenantId || !/^tnt_[A-Za-z0-9_-]{16,80}$/.test(tenantId) || !subjectId) {
     throw new AuthenticationError("Token is missing required tenant or subject claims.");
   }
   return { tenantId, subjectId, scopes };
