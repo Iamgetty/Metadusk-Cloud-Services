@@ -1,0 +1,48 @@
+# MIS Client Integration Guide
+
+**Audience:** external organisations and application developers  
+**Status:** product delivery design; API is not deployed.
+
+## Client experience
+
+MIS is consumed as a managed storage platform. Clients integrate through a versioned HTTPS API or supported SDK; they do not receive direct access to the underlying DynamoDB table or AWS credentials.
+
+1. **Organisation onboarding:** MCS verifies the organisation, creates a tenant, agrees the service plan and configures permitted regions, quotas and retention defaults.
+2. **Application registration:** the organisation registers one or more server-side applications and receives credentials through a secure onboarding flow. Production credentials are never embedded in browsers or mobile apps.
+3. **Authentication:** the client application authenticates using the approved machine-to-machine mechanism. MIS validates the credential and resolves the tenant from trusted server-side identity claims.
+4. **Record operations:** the client creates, reads, updates and requests deletion of approved identity-related records through the API.
+5. **Operations:** the client can review usage, request exports, manage retention settings where permitted, and contact MCS support.
+
+## Tenant isolation
+
+- Tenant identity is derived from validated authentication context, never accepted as an authoritative request-body or query parameter.
+- Every repository operation is scoped to the resolved tenant and opaque identity/record IDs.
+- A client cannot select another tenant by changing a path, header or payload field.
+- Cross-tenant access attempts must fail closed and be covered by automated negative tests.
+- First-party Metadusk identity data uses a separate tenant/security boundary.
+
+## Client API surface
+
+The initial versioned API is designed around:
+- `POST /v1/identities/{identityId}/records` — create an approved record.
+- `GET /v1/identities/{identityId}/records/{recordId}` — retrieve a record.
+- `PUT /v1/identities/{identityId}/records/{recordId}` — update with optimistic concurrency.
+- `DELETE /v1/identities/{identityId}/records/{recordId}` — request policy-controlled deletion.
+
+The API contract must not expose DynamoDB keys, AWS account details or internal infrastructure identifiers.
+
+## What clients may store
+
+Only approved identity-related records and metadata. MIS is not a credential vault or verification decision engine. Passwords and hashes, MFA/recovery secrets, private signing keys, access/session tokens and equivalent authentication secrets are prohibited. Raw identity documents require a separately approved object-storage, malware-scanning, encryption and retention design.
+
+## Commercial delivery
+
+MCS may offer subscription tiers with included storage and API allowances, usage-based overages, and enterprise agreements for negotiated capacity, support, residency and service-level commitments. Pricing, quotas and service levels must be published and approved before commercial launch.
+
+## Client responsibilities
+
+Clients remain responsible for lawful collection and use of their data, notices and consent where required, application security, safeguarding their credentials, selecting permitted record types, and requesting retention/deletion actions when appropriate.
+
+## Current limitations
+
+This guide describes the intended product experience. MIS is not production-ready or commercially available. Tenant provisioning, credential issuance, billing, support operations, production API hosting and a production data adapter remain to be implemented and security-reviewed.
