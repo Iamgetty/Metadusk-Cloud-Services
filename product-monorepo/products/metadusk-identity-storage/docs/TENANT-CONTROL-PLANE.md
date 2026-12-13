@@ -44,3 +44,14 @@ Every route requires a signed MCS JWT with `mcs.mis.tenants.manage`. MCS authent
 The actor ID is derived from the verified JWT `sub`; caller-supplied actor/tenant IDs and unknown request fields are rejected. The control-plane server supports an audit callback, but production audit delivery/retention must be supplied by MCS. The server factory is intentionally separate and must be deployed only behind private networking; do not expose it on the public customer API listener.
 
 This completes the MIS-side operator API boundary, not the MCS identity-provider integration. MCS must still issue/configure the dedicated token audience and scope, attach private network controls and define the organisation review, residency approval, quota assignment, support hand-off and deletion workflow. Client application registration and credential issuance remain with DII or another approved issuer. No AWS resources are created by this implementation.
+
+
+## Durable operator audit and lifecycle policy routes
+
+Tenant provisioning and each versioned lifecycle transition write a tenant audit item in the same DynamoDB transaction as the metadata change. Audit items use the tenant partition and versioned `AUDIT#` sort keys; the internal listener exposes `GET /internal/v1/tenants/{tenantId}/audit?limit=25` for bounded, descending audit history. The optional audit-forwarding callback is best-effort; the transactionally stored event is the durable record.
+
+The same private listener exposes lifecycle policy authoring and approval:
+- `POST /internal/v1/tenants/{tenantId}/identities/{identityId}/records/{recordId}/lifecycle-policy` requires `mcs.mis.lifecycle.policies.manage`.
+- `POST /internal/v1/tenants/{tenantId}/identities/{identityId}/records/{recordId}/lifecycle-policy/approve` requires `mcs.mis.lifecycle.policies.approve`.
+
+Policy authoring is allowed only for ACTIVE or SUSPENDED tenants. Submission and approval write policy metadata and policy audit items atomically. The creator cannot approve their own policy. The lifecycle policy resolver consumes only APPROVED policy records.
