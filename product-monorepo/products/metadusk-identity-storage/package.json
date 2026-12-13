@@ -7,7 +7,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
-    "start": "MIS_API_AUTOSTART=true node --import tsx src/api-server.ts"
+    "start": "MIS_API_AUTOSTART=true node dist/src/api-server.js",
+    "build": "tsc"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.900.0",
