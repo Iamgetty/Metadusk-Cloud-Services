@@ -84,13 +84,15 @@ class MemoryOutbox implements UsageOutboxRepository {
   async markDelivered(_tenantId: string, eventId: string, leaseId: string, _at: string) {
     const current = this.items.get(eventId);
     if (!current || current.deliveryStatus !== "PROCESSING" || current.leaseId !== leaseId) return false;
-    this.items.set(eventId, { ...current, deliveryStatus: "DELIVERED", leaseId: undefined, leaseUntil: undefined });
+    const { leaseId: _leaseId, leaseUntil: _leaseUntil, ...rest } = current;
+    this.items.set(eventId, { ...rest, deliveryStatus: "DELIVERED" });
     return true;
   }
-  async releaseForRetry(_tenantId: string, eventId: string, leaseId: string, _at: string) {
+  async releaseForRetry(_tenantId: string, eventId: string, leaseId: string, _at: string, _retryAt: string) {
     const current = this.items.get(eventId);
     if (!current || current.deliveryStatus !== "PROCESSING" || current.leaseId !== leaseId) return false;
-    this.items.set(eventId, { ...current, deliveryStatus: "PENDING", leaseId: undefined, leaseUntil: undefined });
+    const { leaseId: _leaseId, leaseUntil: _leaseUntil, ...rest } = current;
+    this.items.set(eventId, { ...rest, deliveryStatus: "PENDING" });
     return true;
   }
 }
