@@ -33,7 +33,7 @@ The following is present on the current MIS implementation branch and has automa
 - Suspended-tenant storage reconciliation primitive with dry-run/apply, MCS-verified identity inventory, Query-only traversal and conditional aggregate replacement.
 - Node container, non-root runtime, CI typecheck/build/test workflow and client/operations documentation.
 
-**Latest recorded verification:** CI run #54 passed on commit `2606b6e58405c64cdfd74b848ad3b1d559f8f287` (type-check, production build and full tests). The subsequent documentation-only OpenAPI/client/tenant-control updates are awaiting their own CI run. CI evidence is branch-level only, not production qualification.
+**Latest recorded verification:** CI run #58 passed on commit `30956d0b3a6e7191826bf404c5873d4a7e800149` (type-check, production build and full tests), including the OpenAPI/client/tenant-control documentation updates. CI evidence is branch-level only, not production qualification.
 
 **PR sequence:** [PR #5 — canonical product workspace](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/5) is open against `main`; [PR #6 — core implementation](https://github.com/Iamgetty/Metadusk-Cloud-Services/pull/6) is open and stacked on PR #5. Neither is merged. Keep this dependency order; do not merge or deploy without explicit approval.
 
