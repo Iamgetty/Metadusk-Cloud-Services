@@ -160,3 +160,17 @@ Implemented in `src/lifecycle-policy-resolver.ts` and exposed through `createLif
 - Calculates retention expiry from an explicit `retentionExpiresAt` timestamp using the injected clock.
 - Missing, pending, malformed or ownership-mismatched policy metadata returns null; the lifecycle inventory then fails closed.
 - The resolver is read-only. The MCS operator policy-authoring/approval workflow and audit trail are not implemented yet; no customer or API caller can create or approve these policy records through this resolver.
+
+
+## MCS lifecycle policy authoring and approval
+
+Implemented in `src/lifecycle-policy-control-plane.ts` and exposed through `createLifecyclePolicyControlPlane()`. This is an internal domain module only; it is not wired to the public MIS API.
+
+- Policy submission/revision requires `mcs.mis.lifecycle.policies.manage` and a verified MCS operator context. Tenant ID is taken from that context, never from an untrusted request field.
+- Submission writes a PENDING policy item and its audit item in one DynamoDB transaction. Revisions require the expected version and return the policy to PENDING, clearing prior approval.
+- Approval requires `mcs.mis.lifecycle.policies.approve`, an expected version, PENDING state and a different operator from the submitter (two-person control).
+- Approval updates the policy and writes an audit item in the same DynamoDB transaction. Concurrent/stale operations fail closed.
+- Policy flags include legal hold, archival approval, raw-document classification and an optional future retention-expiry timestamp.
+- The read-only resolver returns policy metadata only after the item is APPROVED and ownership/version/approval metadata validate.
+
+**Not yet wired:** MCS workload identity validation, operator session/role issuance, public or internal HTTP route, approval notifications and operator runbook. The caller must construct `McsLifecycleOperatorContext` only after authenticating the MCS operator; do not accept a caller-created context from customer traffic.
