@@ -14,10 +14,11 @@ export interface ArchivedRecordManifest {
   readonly recordId: string;
   readonly recordVersion: number;
   readonly archiveRef: string;
+  readonly transitionId: string;
   readonly storageClass:
     | RestoreStorageClass
     | "S3_GLACIER_INSTANT_RETRIEVAL";
-  readonly state: "ARCHIVED" | "RESTORING" | "AVAILABLE";
+  readonly state: "ARCHIVE_PENDING_CLEANUP" | "ARCHIVED" | "RESTORING" | "AVAILABLE";
 }
 
 export interface ArchiveManifestRepository {
@@ -112,7 +113,7 @@ export class StorageRestoreService {
     if (manifest.storageClass === "S3_GLACIER_INSTANT_RETRIEVAL") {
       throw new RestoreNotRequiredError();
     }
-    if (manifest.state !== "ARCHIVED") {
+    if (manifest.state !== "ARCHIVED" && manifest.state !== "ARCHIVE_PENDING_CLEANUP") {
       throw new Error("Restore can only be requested for a fully archived record.");
     }
 
@@ -123,6 +124,7 @@ export class StorageRestoreService {
       recordId: input.recordId,
       recordVersion: manifest.recordVersion,
       archiveRef: manifest.archiveRef,
+      transitionId: manifest.transitionId,
       storageClass: manifest.storageClass,
       requestedBy: context.subjectId,
       requestId: input.requestId,
