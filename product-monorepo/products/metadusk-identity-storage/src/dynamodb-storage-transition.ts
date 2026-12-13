@@ -352,7 +352,7 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
               ConditionExpression: "entityType = :manifestType AND #state = :pending AND transitionId = :transitionId AND recordVersion = :version AND digest = :digest",
               ExpressionAttributeNames: { "#state": "state" },
               ExpressionAttributeValues: {
-                ":manifestType": "MIS_ARCHIVE_MANIFEST", ":state": "ARCHIVED",
+                ":manifestType": "MIS_ARCHIVE_MANIFEST",
                 ":archived": "ARCHIVED", ":pending": "ARCHIVE_PENDING_CLEANUP",
                 ":transitionId": input.transitionId, ":version": input.expectedVersion,
                 ":digest": source.archiveDigest, ":now": timestamp,
