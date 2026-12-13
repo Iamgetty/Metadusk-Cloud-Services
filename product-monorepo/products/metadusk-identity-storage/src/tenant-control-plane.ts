@@ -33,6 +33,8 @@ export interface TenantMetadata {
   readonly updatedAt: string;
   readonly createdBy: string;
   readonly updatedBy: string;
+  readonly approvedBy?: string;
+  readonly approvedAt?: string;
 }
 
 export interface TenantMetadataRepository {
@@ -132,6 +134,10 @@ export class TenantControlPlaneService {
       DELETED: [],
     };
     if (!allowed[current.status].includes(nextStatus)) throw new TenantConflictError();
+    if (current.status === "PROVISIONING" && nextStatus === "ACTIVE") {
+      if (!context.scopes.includes("mcs.mis.tenants.approve")) throw new TenantAuthorizationError();
+      if (context.actorId === current.createdBy) throw new TenantAuthorizationError();
+    }
 
     const updated: TenantMetadata = {
       ...current,
@@ -139,6 +145,9 @@ export class TenantControlPlaneService {
       version: current.version + 1,
       updatedAt: this.now().toISOString(),
       updatedBy: context.actorId,
+      ...(current.status === "PROVISIONING" && nextStatus === "ACTIVE"
+        ? { approvedBy: context.actorId, approvedAt: this.now().toISOString() }
+        : {}),
     };
     await this.repository.update(updated, expectedVersion);
     return updated;
