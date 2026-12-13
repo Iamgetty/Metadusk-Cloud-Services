@@ -183,4 +183,5 @@ export class IdentityRecordService {
       recordId,
       occurredAt: this.now().toISOString(),
     });
-  }}
+  }
+}
