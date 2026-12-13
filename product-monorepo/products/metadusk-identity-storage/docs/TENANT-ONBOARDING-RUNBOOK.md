@@ -82,6 +82,12 @@ Record the intake decision, operator and approver, tenant ID, region, quotas, re
 
 Escalate legal holds, data export/deletion requests, raw documents, residency exceptions, suspected credential compromise and retrieval-cost disputes to the relevant MCS security/privacy/operations owner. Do not perform direct DynamoDB edits as a normal support procedure.
 
-## 9. Current limitations
+## 9. Eligibility criteria and support handoff
+
+Use [Organisation Eligibility and Support Handoff](ORGANISATION-ELIGIBILITY-AND-SUPPORT-HANDOFF.md) as the operating-model checklist. It defines decision roles, the criteria register MCS must ratify, handoff acceptance fields, support escalation ownership and audit delivery requirements. It deliberately does not invent eligibility rules, commercial plans, prices, residency commitments, named staff or service levels. MCS must publish the approved criteria-register version and assign named owners before production onboarding.
+
+A successful tenant provisioning response is not customer handoff acceptance. The MCS service owner must accept the complete handoff record, support/on-call route, customer contact channel, approved scopes, limits, policy approvals and operational conditions in the MCS system of record.
+
+## 10. Current limitations
 
 The code supplies the organisation review domain, transactional case/decision audit, tenant control-plane domain and separate MCS-authenticated HTTP listener. It does not supply MCS identity infrastructure, private networking, durable audit sink, customer support tooling, DII registration endpoints, production AWS IAM or billing. No production tenant should be onboarded until Programme 2 production controls are complete.
