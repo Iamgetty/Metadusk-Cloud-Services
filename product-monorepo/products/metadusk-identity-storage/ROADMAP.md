@@ -312,3 +312,15 @@ Implemented on the current PR #6 branch:
 - Added resolver tests for approved policies, expiry, missing/pending state, ownership mismatch, malformed timestamps and invalid versions.
 
 **Remaining:** MCS lifecycle policy authoring/approval workflow, operator authorization and audit trail are not yet implemented. Resolver is read-only; no policy record can be approved by a customer-facing route.
+
+
+### MCS lifecycle policy authoring and two-person approval
+
+- Added `src/lifecycle-policy-control-plane.ts` and `createLifecyclePolicyControlPlane()` as an internal MCS-only policy authoring module.
+- Submission/revision requires `mcs.mis.lifecycle.policies.manage`, uses the verified MCS tenant context, and atomically writes a PENDING policy plus audit item.
+- Approval requires `mcs.mis.lifecycle.policies.approve`, expected version, PENDING status and a different operator from the submitter; policy approval and audit event commit in one DynamoDB transaction.
+- Revisions return policy to PENDING and clear old approval; stale versions and transaction conflicts fail closed.
+- Policy resolver only treats approved, ownership-validated policy metadata as verified.
+- Added tests for atomic submission/audit, optimistic revision, two-person approval, self-approval rejection, scopes and invalid timestamps.
+
+**Remaining:** MCS workload identity validation, operator session/role issuance, internal route and operational approval workflow are not wired. The module is not exposed through the customer API.
