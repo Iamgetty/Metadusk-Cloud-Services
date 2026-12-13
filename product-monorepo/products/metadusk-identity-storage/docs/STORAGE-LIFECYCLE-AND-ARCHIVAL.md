@@ -19,7 +19,7 @@ The existing `mis-identity-records` table remains the hot operational store unle
 
 The policy evaluator in `src/storage-lifecycle.ts` is deterministic and does not read or write AWS resources.
 
-- A trusted last-access timestamp is required. Missing access history fails closed; creation/update timestamps are not silently treated as proof of last access.
+- A trusted per-record last-activity timestamp is required. Missing activity history fails closed; creation/update timestamps are not silently treated as proof of a later read or write.
 - MCS must approve archival for the record/tenant policy.
 - Legal holds block all tier transitions.
 - Expired retention routes to deletion/legal-review workflow, never to archival as a way to evade deletion.
@@ -106,3 +106,16 @@ Automated tests cover tenant partitioning, payload exclusion, idempotent creatio
 **Integration update:** `executeDurableStorageTransition()` now connects the coordinator to the durable ledger and checkpoints REQUESTED → COPYING → DESTINATION_VERIFIED → SOURCE_COMMITTED → COMPLETED. It uses a second, source-repository lease as well as the durable operation lease. If destination verification fails, the ledger remains at COPYING and the source payload is retained. If the source was already transitioned, retry verifies the destination and advances the ledger without repeating the copy or source commit. The integration is covered by tests for full stage order, verification failure checkpoint, recovery from a source-committed state and competing worker rejection.
 
 **Remaining boundary:** concrete DynamoDB source lease/transition adapter, warm-table adapter, S3/Glacier object adapter and AWS integration qualification are not implemented. The operation ledger uses the existing configured MIS table; no new table, index, bucket, queue, scheduler or AWS resource is required for this ledger. Actual AWS behavior still requires an approved isolated integration test.
+
+
+## Trusted record activity tracking
+
+Implemented on the MIS branch:
+- `src/record-activity.ts` writes a separate `MIS_RECORD_ACTIVITY` item in the same tenant/identity partition, with sort key `ACTIVITY#RECORD#<record-id>`.
+- Stores only tenant/identity/record identifiers and monotonic `lastActivityAt` metadata; no identity payload is duplicated.
+- Conditional timestamp updates prevent delayed older requests from moving the inactivity clock backwards.
+- `IdentityRecordService` records activity for create, read, list and update operations. The production API factory wires the tracker into the service.
+- Activity tracking is awaited when configured. If metadata cannot be recorded, the corresponding operation fails closed rather than allowing a successful read/write to go unobserved by the lifecycle system.
+- Added tests for tenant partitioning, payload exclusion, monotonic timestamps and service-level activity capture.
+
+Existing records without an activity marker remain ineligible for age-based archival until activity is recorded or MCS supplies an independently verified activity baseline. Do not automatically substitute `createdAt` or `updatedAt` for read activity. The lifecycle inventory/reconciliation worker must join each record with its activity marker and fail closed if the marker is missing or inconsistent.
