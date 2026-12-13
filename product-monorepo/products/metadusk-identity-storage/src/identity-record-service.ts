@@ -183,15 +183,4 @@ export class IdentityRecordService {
       recordId,
       occurredAt: this.now().toISOString(),
     });
-  }
-}
-
-  private async recordActivity(tenantId: string, identityId: string, recordId: string): Promise<void> {
-    if (!this.activityTracker) return;
-    await this.activityTracker.recordActivity({
-      tenantId,
-      identityId,
-      recordId,
-      occurredAt: this.now().toISOString(),
-    });
-  }
+  }}
