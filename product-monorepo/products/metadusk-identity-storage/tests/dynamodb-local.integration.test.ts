@@ -11,6 +11,7 @@ import { DynamoDBDocumentClient, GetCommand, PutCommand } from "@aws-sdk/lib-dyn
 import { DynamoDbIdentityRecordRepository } from "../src/dynamodb-identity-record-repository.js";
 import { DynamoDbTenantMetadataRepository, TenantControlPlaneService } from "../src/tenant-control-plane.js";
 import { DynamoDbUsageRepository, IdempotencyConflictError } from "../src/usage-metering.js";
+import { DynamoDbTenantRateLimiter, TenantRateLimitExceededError } from "../src/distributed-rate-limit.js";
 import { DynamoDbWarmStorageMover } from "../src/dynamodb-warm-storage.js";
 import { DynamoDbArchiveManifestRepository } from "../src/storage-archive-manifest.js";
 import { DynamoDbArchivedRecordRepository } from "../src/dynamodb-archived-record.js";
@@ -105,7 +106,24 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
   assert.equal(await usage.admit(event), "admitted");
   assert.equal(await usage.admit(event), "duplicate");
   await assert.rejects(usage.admit({ ...event, requestFingerprint: "b".repeat(64) }), IdempotencyConflictError);
+
   assert.equal((await usage.get(tenantId, "2026-12")).successfulRequests, 1);
+
+  const rateLimiter = new DynamoDbTenantRateLimiter(document, hotTable);
+  const rateWindow = new Date("2026-12-13T00:05:00.000Z");
+  const attempts = await Promise.allSettled(Array.from({ length: 10 }, () =>
+    rateLimiter.consume(tenantId, rateWindow, 3, 60_000),
+  ));
+  assert.equal(attempts.filter((attempt) => attempt.status === "fulfilled").length, 3);
+  assert.equal(attempts.filter((attempt) =>
+    attempt.status === "rejected" && attempt.reason instanceof TenantRateLimitExceededError,
+  ).length, 7);
+  await assert.rejects(
+    rateLimiter.consume(tenantId, rateWindow, 3, 60_000),
+    TenantRateLimitExceededError,
+  );
+  await rateLimiter.consume(tenantId, new Date(rateWindow.getTime() + 60_000), 3, 60_000);
+
 
   const mover = new DynamoDbWarmStorageMover(document, hotTable, warmTable);
   assert.equal(await mover.moveToWarm({
