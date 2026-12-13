@@ -5,7 +5,7 @@ import type { MeteredOperation, UsageEvent } from "./usage-metering.js";
 
 export interface PendingUsageEvent extends UsageEvent {
   readonly month: string;
-  readonly deliveryStatus: "PENDING" | "PROCESSING" | "DELIVERED";
+  readonly deliveryStatus: "PENDING" | "PROCESSING" | "DELIVERED" | "DEAD_LETTER";
   readonly admittedAt: string;
   readonly attempts?: number;
   readonly leaseId?: string;
