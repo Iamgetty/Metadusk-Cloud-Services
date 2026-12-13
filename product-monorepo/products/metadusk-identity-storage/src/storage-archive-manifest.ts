@@ -12,61 +12,13 @@ interface StoredArchiveManifest {
   readonly digest?: string;
   readonly storageClass?: string;
   readonly state?: string;
-  /** Mark the temporary archive copy available only while the hot source/version still exists. */
-  async markRestoreAvailable(input: {
-    readonly tenantId: string;
-    readonly identityId: string;
-    readonly recordId: string;
-    readonly recordVersion: number;
-    readonly transitionId: string;
-    readonly restoreAvailableUntil: number;
-  }): Promise<void> {
-    await this.client.send(new TransactWriteCommand({
-      TransactItems: [
-        {
-          ConditionCheck: {
-            TableName: this.tableName,
-            Key: {
-              PK: "TENANT#" + input.tenantId + "#IDENTITY#" + input.identityId,
-              SK: "RECORD#" + input.recordId,
-            },
-            ConditionExpression: "entityType = :recordType AND #version = :version",
-            ExpressionAttributeNames: { "#version": "version" },
-            ExpressionAttributeValues: { ":recordType": "IDENTITY_RECORD", ":version": input.recordVersion },
-          },
-        },
-        {
-          Update: {
-            TableName: this.tableName,
-            Key: {
-              PK: "TENANT#" + input.tenantId,
-              SK: "LIFECYCLE_ARCHIVE#IDENTITY#" + input.identityId + "#RECORD#" + input.recordId,
-            },
-            UpdateExpression: "SET #state = :available, restoreAvailableUntil = :until, restoredAt = :now",
-            ConditionExpression: "entityType = :manifestType AND transitionId = :transitionId AND recordVersion = :version AND #state IN (:pending, :archived, :restoring, :available)",
-            ExpressionAttributeNames: { "#state": "state" },
-            ExpressionAttributeValues: {
-              ":manifestType": "MIS_ARCHIVE_MANIFEST",
-              ":transitionId": input.transitionId,
-              ":version": input.recordVersion,
-              ":pending": "ARCHIVE_PENDING_CLEANUP",
-              ":archived": "ARCHIVED",
-              ":restoring": "RESTORING",
-              ":available": "AVAILABLE",
-              ":until": input.restoreAvailableUntil,
-              ":now": new Date().toISOString(),
-            },
-          },
-        },
-      ],
-    }));
-  }
 }
 
 export class DynamoDbArchiveManifestRepository implements ArchiveManifestRepository {
   constructor(
     private readonly client: DynamoDBDocumentClient,
     private readonly tableName: string,
+    private readonly now: () => Date = () => new Date(),
   ) {
     if (!tableName.trim()) throw new Error("MIS table name is required.");
   }
@@ -109,5 +61,55 @@ export class DynamoDbArchiveManifestRepository implements ArchiveManifestReposit
       storageClass: manifest.storageClass as ArchivedRecordManifest["storageClass"],
       state: manifest.state as ArchivedRecordManifest["state"],
     };
+  }
+
+  /** Confirm the temporary archive copy only while the original hot source/version is retained. */
+  async markRestoreAvailable(input: {
+    readonly tenantId: string;
+    readonly identityId: string;
+    readonly recordId: string;
+    readonly recordVersion: number;
+    readonly transitionId: string;
+    readonly restoreAvailableUntil: number;
+  }): Promise<void> {
+    await this.client.send(new TransactWriteCommand({
+      TransactItems: [
+        {
+          ConditionCheck: {
+            TableName: this.tableName,
+            Key: {
+              PK: "TENANT#" + input.tenantId + "#IDENTITY#" + input.identityId,
+              SK: "RECORD#" + input.recordId,
+            },
+            ConditionExpression: "entityType = :recordType AND #version = :version",
+            ExpressionAttributeNames: { "#version": "version" },
+            ExpressionAttributeValues: { ":recordType": "IDENTITY_RECORD", ":version": input.recordVersion },
+          },
+        },
+        {
+          Update: {
+            TableName: this.tableName,
+            Key: {
+              PK: "TENANT#" + input.tenantId,
+              SK: "LIFECYCLE_ARCHIVE#IDENTITY#" + input.identityId + "#RECORD#" + input.recordId,
+            },
+            UpdateExpression: "SET #state = :available, restoreAvailableUntil = :until, restoredAt = :now",
+            ConditionExpression: "entityType = :manifestType AND transitionId = :transitionId AND recordVersion = :version AND #state IN (:pending, :archived, :restoring, :available)",
+            ExpressionAttributeNames: { "#state": "state" },
+            ExpressionAttributeValues: {
+              ":manifestType": "MIS_ARCHIVE_MANIFEST",
+              ":transitionId": input.transitionId,
+              ":version": input.recordVersion,
+              ":pending": "ARCHIVE_PENDING_CLEANUP",
+              ":archived": "ARCHIVED",
+              ":restoring": "RESTORING",
+              ":available": "AVAILABLE",
+              ":until": input.restoreAvailableUntil,
+              ":now": this.now().toISOString(),
+            },
+          },
+        },
+      ],
+    }));
   }
 }
