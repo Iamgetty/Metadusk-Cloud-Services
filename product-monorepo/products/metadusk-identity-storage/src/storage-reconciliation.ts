@@ -87,7 +87,7 @@ export async function reconcileTenantStorageUsage(
   let calculatedStorageBytes = 0;
   for (const identityId of input.identityIds) {
     const partition = `TENANT#${input.tenantId}#IDENTITY#${identityId}`;
-    let exclusiveStartKey: Record<string, unknown> | undefined;
+    let exclusiveStartKey: { PK: string; SK: string } | undefined;
     do {
       const page = await client.send(new QueryCommand({
         TableName: tableName,
@@ -115,7 +115,15 @@ export async function reconcileTenantStorageUsage(
           throw new Error("Calculated tenant usage exceeds the supported integer range.");
         }
       }
-      exclusiveStartKey = page.LastEvaluatedKey as Record<string, unknown> | undefined;
+      const lastKey = page.LastEvaluatedKey;
+      if (lastKey) {
+        if (typeof lastKey.PK !== "string" || typeof lastKey.SK !== "string") {
+          throw new Error("DynamoDB returned an invalid identity partition cursor.");
+        }
+        exclusiveStartKey = { PK: lastKey.PK, SK: lastKey.SK };
+      } else {
+        exclusiveStartKey = undefined;
+      }
     } while (exclusiveStartKey);
   }
 
