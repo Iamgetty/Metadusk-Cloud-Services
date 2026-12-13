@@ -1,4 +1,6 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { createMcsJwtVerifier } from "./auth.js";
+import { createMisInternalControlPlaneServer } from "./internal-control-plane-server.js";
 import { S3Client } from "@aws-sdk/client-s3";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbIdentityRecordRepository } from "./dynamodb-identity-record-repository.js";
@@ -147,4 +149,16 @@ export function createStorageRestoreWorker() {
 /** Creates the MCS tenant-management domain service; expose only on the private control-plane listener. */
 export function createTenantControlPlaneService() {
   return new TenantControlPlaneService(new DynamoDbTenantMetadataRepository(createDocumentClient(), requiredTableName()));
+}
+
+
+/**
+ * Creates the separate MCS-only HTTP control-plane listener.
+ * It is intentionally not auto-started and must be bound behind private networking.
+ */
+export function createInternalControlPlaneServer() {
+  return createMisInternalControlPlaneServer({
+    tenants: createTenantControlPlaneService(),
+    verifyMcsToken: createMcsJwtVerifier(),
+  });
 }
