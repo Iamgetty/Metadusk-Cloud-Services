@@ -8,7 +8,7 @@ import {
   waitUntilTableExists,
 } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
-import { DynamoDbIdentityRecordRepository, RecordTransitionInProgressError } from "../src/dynamodb-identity-record-repository.js";
+import { DynamoDbIdentityRecordRepository } from "../src/dynamodb-identity-record-repository.js";
 import { DynamoDbUsageRepository, IdempotencyConflictError } from "../src/usage-metering.js";
 import { DynamoDbWarmStorageMover } from "../src/dynamodb-warm-storage.js";
 import type { IdentityRecord } from "../src/types.js";
@@ -107,9 +107,19 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
   assert.equal(page.items.length, 1);
   assert.equal(page.items[0]?.storageStatus, "WARM");
 
-  await assert.rejects(
-    tieredRecords.put({ tenantId, identityId, record: { ...updated, version: 3 }, expectedVersion: 2 }),
-    RecordTransitionInProgressError,
-  );
-  assert.equal((await usage.get(tenantId, "2026-12")).storageBytes, Buffer.byteLength(JSON.stringify(updated.data), "utf8"));
+  const updatedAfterWarm: IdentityRecord = {
+    ...updated, version: 3, data: { displayName: "Updated after warm rehydration" },
+    updatedAt: "2026-12-13T00:02:00.000Z",
+  };
+  await tieredRecords.put({ tenantId, identityId, record: updatedAfterWarm, expectedVersion: 2 });
+  const hotAgain = await tieredRecords.get({ tenantId, identityId, recordId });
+  assert.equal(hotAgain?.storageStatus, "HOT");
+  assert.deepEqual(hotAgain?.data, updatedAfterWarm.data);
+
+  assert.equal(await mover.moveToWarm({
+    tenantId, identityId, recordId, expectedVersion: 3, transitionId: "warm_transition_local_02",
+  }), "MOVED");
+  await tieredRecords.delete({ tenantId, identityId, recordId, expectedVersion: 3 });
+  assert.equal(await tieredRecords.get({ tenantId, identityId, recordId }), null);
+  assert.equal((await usage.get(tenantId, "2026-12")).storageBytes, 0);
 });
