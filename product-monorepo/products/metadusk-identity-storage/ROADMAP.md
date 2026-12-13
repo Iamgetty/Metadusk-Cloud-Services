@@ -395,3 +395,14 @@ Implemented on the current PR #6 branch:
 - Added tests for lease binding, atomic manifest/source transaction composition and the cleanup guard. CI runs #214, #215 and #216 passed on their respective commits (type-check, production build and full tests); #216 includes the new adapter tests.
 - **Not yet a completed archive move:** the record API still requires inline payload data. The adapter marks the record/manifest `ARCHIVE_PENDING_CLEANUP` and deliberately refuses payload deletion. The existing payload remains available, and the restore API does not accept this pending manifest state.
 - Next: introduce an explicit archived-record response model and archived-read behavior, prevent writes/deletes during transition, connect the restore worker and integrity-checked rehydration, then enable conditional source payload cleanup and finalize the manifest to `ARCHIVED`. No AWS resources, archive writes, retrievals, merges or deployments were performed.
+
+
+### Customer record safety during archival transition — 2026-12-13
+
+- DynamoDB record updates and deletes now require the record to remain HOT (or have no legacy storageState); an archival transition marker blocks mutation even when the caller supplies the current record version.
+- Conditional-write conflicts are re-read consistently and surfaced as a dedicated `record_transition_in_progress` HTTP 409 response instead of a generic server error or misleading version conflict.
+- Internal archive metadata (storage state, archive reference, digest, transition ID, storage class and marker timestamp) is stripped from ordinary customer record responses.
+- Added API coverage for the stable transition-conflict response.
+- Payload cleanup remains disabled. The existing inline payload stays readable while the manifest is pending; this change prevents concurrent customer mutation from invalidating the archive snapshot.
+
+**Next:** complete the archive-aware read model and restore rehydration path, then enable source payload cleanup only after a verified destination can be served through the public API. No AWS resources or archive retrievals were created.
