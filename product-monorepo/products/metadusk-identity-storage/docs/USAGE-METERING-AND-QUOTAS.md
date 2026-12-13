@@ -29,3 +29,17 @@ Usage events contain tenant ID, operation name, timestamp, event ID and storage 
 - Reconcile the storage aggregate against record metadata periodically.
 - Do not create new DynamoDB tables or indexes for this stage; the existing table's primary key supports these records.
 - IAM needs `dynamodb:TransactWriteItems` and `dynamodb:GetItem` on the MIS table.
+
+
+## Public API integration status
+
+The public HTTP API now emits a durable usage event after each successful record operation:
+- `record.create`
+- `record.read`
+- `record.list`
+- `record.update`
+- `record.delete`
+
+The API uses its request ID as the event idempotency key. Replays with the same tenant and request ID are treated as already metered. Record payload storage bytes remain accounted for only by the atomic record mutation transactions; API usage events use a zero storage delta to prevent double counting.
+
+**Reliability boundary:** usage events are currently reporting telemetry, not a billing or access-control ledger. If the usage repository is temporarily unavailable after a record operation succeeds, the API logs the metering failure and still returns the completed operation result. This avoids reporting a successful mutation as failed, but can leave a usage-count gap. Do not use these counters for invoicing or hard quota admission until a transactional outbox / operation-level atomic metering design is implemented and reconciled.
