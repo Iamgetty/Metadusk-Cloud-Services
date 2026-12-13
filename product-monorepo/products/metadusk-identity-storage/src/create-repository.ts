@@ -7,6 +7,7 @@ import { DynamoDbUsageOutboxRepository } from "./usage-outbox.js";
 import { DynamoDbLifecycleOperationLedger } from "./lifecycle-operation-ledger.js";
 import { DynamoDbRecordActivityTracker } from "./record-activity.js";
 import { DynamoDbStorageLifecycleInventory, type LifecyclePolicyMetadataResolver } from "./storage-lifecycle-inventory.js";
+import { DynamoDbTenantLifecycleStatusReader, StorageActivityBackfillService } from "./storage-activity-backfill.js";
 
 function createDocumentClient(): DynamoDBDocumentClient {
   const region = process.env.AWS_REGION ?? "eu-north-1";
@@ -63,4 +64,14 @@ export function createRecordActivityTracker() {
 /** Creates a Query-only lifecycle inventory reader using an MCS policy resolver. */
 export function createStorageLifecycleInventory(policyResolver: LifecyclePolicyMetadataResolver) {
   return new DynamoDbStorageLifecycleInventory(createDocumentClient(), requiredTableName(), policyResolver);
+}
+
+/** Creates the suspended-tenant activity baseline backfill service for an MCS worker. */
+export function createStorageActivityBackfillService(policyResolver: LifecyclePolicyMetadataResolver) {
+  const client = createDocumentClient();
+  const tableName = requiredTableName();
+  const inventory = new DynamoDbStorageLifecycleInventory(client, tableName, policyResolver);
+  const tenantStatus = new DynamoDbTenantLifecycleStatusReader(client, tableName);
+  const activityTracker = new DynamoDbRecordActivityTracker(client, tableName);
+  return new StorageActivityBackfillService(inventory, tenantStatus, activityTracker);
 }
