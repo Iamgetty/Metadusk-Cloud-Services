@@ -151,6 +151,14 @@ export class DynamoDbArchivedRecordRepository {
         (manifest.state !== "ARCHIVED" && manifest.state !== "AVAILABLE")) {
       throw new ArchivedRecordConflictError();
     }
+    if (manifest.storageClass !== "S3_GLACIER_INSTANT_RETRIEVAL") {
+      const nowEpoch = Math.floor(this.now().getTime() / 1000);
+      if (manifest.state !== "AVAILABLE" ||
+          typeof manifest.restoreAvailableUntil !== "number" ||
+          manifest.restoreAvailableUntil <= nowEpoch) {
+        throw new ArchiveRestoreRequiredError();
+      }
+    }
     const record = await this.archive.readArchiveRecord({
       tenantId, identityId, recordId,
       recordVersion: manifest.recordVersion,
