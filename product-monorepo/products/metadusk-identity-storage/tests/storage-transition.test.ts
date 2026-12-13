@@ -57,6 +57,7 @@ function fakeRepository(options: {
     async writeDestination(command) {
       calls.push("write-destination");
       destination = { record: command.record, digest: command.digest };
+      return { destinationRef: command.destination + "/" + command.transitionId };
     },
     async readDestination() {
       calls.push("read-destination");
