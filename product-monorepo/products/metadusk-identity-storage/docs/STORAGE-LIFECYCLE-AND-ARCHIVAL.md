@@ -174,3 +174,19 @@ Implemented in `src/lifecycle-policy-control-plane.ts` and exposed through `crea
 - The read-only resolver returns policy metadata only after the item is APPROVED and ownership/version/approval metadata validate.
 
 **Not yet wired:** MCS workload identity validation, operator session/role issuance, public or internal HTTP route, approval notifications and operator runbook. The caller must construct `McsLifecycleOperatorContext` only after authenticating the MCS operator; do not accept a caller-created context from customer traffic.
+
+
+## Durable asynchronous Glacier restore ledger
+
+Implemented in `src/storage-restore-ledger.ts` and exposed through `createStorageRestoreLedger()`:
+
+- Stores tenant-scoped restore operations in the existing MIS table under `SK=LIFECYCLE#RESTORE#<restore-id>`.
+- Restore requests are idempotent for the same immutable request; reuse of a restore ID for different archive/version/request data is rejected.
+- Supports only asynchronous Glacier Flexible Retrieval and Deep Archive classes. Glacier Instant Retrieval does not need this restore workflow.
+- States: REQUESTED, RESTORING, AVAILABLE, FAILED and EXPIRED.
+- Conditional leases prevent concurrent restore workers and allow expired-lease recovery.
+- Retry release preserves operation identity and records a bounded error code; configured maximum attempts moves the operation to FAILED.
+- AVAILABLE records carry an expiry for temporary restored copies; an expiry worker can move them to EXPIRED.
+- The ledger stores an opaque internal archive reference and no AWS credentials or customer-visible bucket/object access.
+
+**Not yet implemented:** S3 `RestoreObject` adapter, retrieval-tier/cost estimator, restore scheduler, restore API/status endpoint, temporary copy cleanup and archive integrity revalidation. The ledger is a durable state primitive only; it does not initiate paid retrievals or access S3 by itself.
