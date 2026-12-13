@@ -16,12 +16,16 @@ function requiredEnv(name: string): string {
   return value;
 }
 
-export function createJwtVerifier(): TokenVerifier {
+export function createJwtVerifier(options: { readonly jwksCooldownDuration?: number } = {}): TokenVerifier {
   const jwksUrl = new URL(requiredEnv("MIS_JWKS_URL"));
   if (jwksUrl.protocol !== "https:") throw new Error("MIS_JWKS_URL must use HTTPS.");
   const issuer = requiredEnv("MIS_JWT_ISSUER");
   const audience = requiredEnv("MIS_JWT_AUDIENCE");
-  const jwks = createRemoteJWKSet(jwksUrl);
+  const cooldownDuration = options.jwksCooldownDuration ?? 30_000;
+  if (!Number.isSafeInteger(cooldownDuration) || cooldownDuration < 0 || cooldownDuration > 5 * 60_000) {
+    throw new Error("JWKS cooldown duration must be between 0 and 5 minutes.");
+  }
+  const jwks = createRemoteJWKSet(jwksUrl, { cooldownDuration });
   return async (token) => {
     const { payload } = await jwtVerify(token, jwks, {
       issuer,
