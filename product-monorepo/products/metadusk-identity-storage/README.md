@@ -31,9 +31,9 @@ Delivery is governed by three programmes: Programme 1 (Stages 0–4: Foundation 
 
 ## Current implementation
 
-The open PR #6 branch contains a tenant-scoped record API, JWT/JWKS authentication, DynamoDB hot-store adapter, separate MCS operator API with two-person tenant activation and transactional audit, tenant-wide distributed rate limiting, atomic usage/storage quotas, sanitized usage outbox with generic HTTPS sink adapter, suspended-tenant usage-counter reconciliation, lifecycle policy/activity/inventory/backfill, durable archival transitions, S3 Glacier adapter, archive-aware customer reads, warm/cold rehydration, restore API/ledger/worker and bounded restore-expiry worker.
+The open PR #6 branch contains a tenant-scoped record API, JWT/JWKS authentication, DynamoDB hot-store adapter, separate MCS operator API with two-person tenant activation and transactional audit, tenant-wide distributed rate limiting, atomic usage/storage quotas, sanitized usage outbox with generic HTTPS sink adapter and audited dead-letter replay, suspended-tenant usage-counter reconciliation with audit history, lifecycle policy/activity/inventory/backfill, durable archival transitions, S3 Glacier adapter, archive-aware customer reads, warm/cold rehydration, restore API/ledger/worker, bounded restore-expiry worker and an MCS-approved-rate-card cost estimator.
 
-This is implementation code, not proof of a production service. Remaining Programme 1 gaps include DII/MAS issuer ownership and integration, external organisation review workflow, durable write-response replay/crash recovery, approved usage endpoint and scheduler/inventory, dead-letter operations, retrieval-cost disclosure, warm/cold AWS resources and real AWS qualification. Retention/export/deletion, production security and operational qualification remain later programme gates.
+This is implementation code, not proof of a production service. Remaining Programme 1 gaps include DII/MAS issuer ownership and integration, external organisation review workflow, durable write-response replay/crash recovery, approved usage endpoint and scheduler/inventory, retrieval rate-card approval and customer quote acknowledgement, warm/cold AWS resources and real AWS qualification. Retention/export/deletion, production security and operational qualification remain later programme gates.
 
 ## AWS boundary
 
