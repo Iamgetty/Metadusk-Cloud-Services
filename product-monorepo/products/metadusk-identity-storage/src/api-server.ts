@@ -6,8 +6,10 @@ import { IdentityRecordService, RecordNotFoundError, VersionConflictError } from
 import { StorageQuotaExceededError } from "./dynamodb-identity-record-repository.js";
 import { InvalidRecordError } from "./validation.js";
 import type { CreateIdentityRecordInput } from "./types.js";
-import { createIdentityRecordRepository, createRecordActivityTracker, createUsageRepository } from "./create-repository.js";
+import { createIdentityRecordRepository, createRecordActivityTracker, createStorageRestoreService, createUsageRepository } from "./create-repository.js";
 import { DuplicateUsageEventError, IdempotencyConflictError, MonthlyRequestQuotaExceededError, TenantNotActiveForUsageError, UsageMeteringService, type MeteredOperation } from "./usage-metering.js";
+import { RestoreNotFoundError, RestoreNotRequiredError, type StorageRestoreService } from "./storage-restore-service.js";
+import { RestoreOperationConflictError } from "./storage-restore-ledger.js";
 import type { AuthenticatedTenantContext } from "./types.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -15,7 +17,7 @@ const WINDOW_MS = 60_000;
 const MAX_REQUESTS_PER_WINDOW = 120;
 
 type AuditEvent = {
-  event: "record.created" | "record.read" | "record.updated" | "record.deleted" | "request.denied";
+  event: "record.created" | "record.read" | "record.updated" | "record.deleted" | "restore.requested" | "restore.status.read" | "request.denied";
   tenantId?: string;
   subjectId?: string;
   identityId?: string;
@@ -70,7 +72,10 @@ function expectedVersion(request: IncomingMessage): number {
 
 function statusFor(error: unknown): number {
   if (error instanceof AuthenticationError) return 401;
-  if (error instanceof RecordNotFoundError) return 404;
+  if (error instanceof RecordNotFoundError || error instanceof RestoreNotFoundError) return 404;
+  if (error instanceof RestoreNotRequiredError || error instanceof RestoreOperationConflictError) return 409;
+  if (error instanceof Error && /restoreDays|requestId is required/.test(error.message)) return 400;
+  if (error instanceof Error && /fully archived/.test(error.message)) return 409;
   if (error instanceof VersionConflictError || error instanceof StorageQuotaExceededError || error instanceof IdempotencyConflictError || error instanceof DuplicateUsageEventError) return 409;
   if (error instanceof MonthlyRequestQuotaExceededError) return 429;
   if (error instanceof TenantNotActiveForUsageError) return 403;
@@ -85,6 +90,7 @@ export function createMisApiServer(options: {
   verifyToken: TokenVerifier;
   audit?: AuditWriter;
   usage?: Pick<UsageMeteringService, "admitRequest">;
+  restoreService?: Pick<StorageRestoreService, "requestRestore" | "getRestoreStatus">;
 }): Server {
   const windows = new Map<string, { start: number; count: number }>();
   const audit: AuditWriter = options.audit ?? (async (event) => {
@@ -94,7 +100,9 @@ export function createMisApiServer(options: {
   });
 
   const admitUsage = async (operation: MeteredOperation, context: AuthenticatedTenantContext, id: string) => {
-    const requiredScope = operation === "record.read" || operation === "record.list" ? "mis.records.read" : "mis.records.write";
+    const requiredScope = operation === "record.read" || operation === "record.list" || operation.startsWith("record.restore.")
+      ? "mis.records.read"
+      : "mis.records.write";
     if (!context.scopes.includes(requiredScope)) throw new Error(requiredScope.endsWith(".read") ? "Read scope is required." : "Write scope is required.");
     if (!options.usage) return;
     const result = await options.usage.admitRequest({
@@ -131,6 +139,56 @@ export function createMisApiServer(options: {
 
       context = await authenticateBearer(request.headers.authorization, options.verifyToken);
       const parsedUrl = new URL(request.url ?? "/", "http://mis.internal");
+      const restoreStatusMatch = parsedUrl.pathname.match(/^\/v1\/restores\/([^/]+)$/);
+      if (request.method === "GET" && restoreStatusMatch) {
+        if (!options.restoreService) throw new Error("Restore service is unavailable.");
+        await admitUsage("record.restore.status", context, id);
+        const restore = await options.restoreService.getRestoreStatus(context, decodeURIComponent(restoreStatusMatch[1] ?? ""));
+        await audit({
+          event: "restore.status.read",
+          tenantId: context.tenantId,
+          subjectId: context.subjectId,
+          identityId: restore.identityId,
+          recordId: restore.recordId,
+          requestId: id,
+          timestamp: new Date().toISOString(),
+        });
+        writeJson(response, 200, { restore });
+        return;
+      }
+      const restoreRequestMatch = parsedUrl.pathname.match(/^\/v1\/identities\/([^/]+)\/records\/([^/]+)\/restore$/);
+      if (request.method === "POST" && restoreRequestMatch) {
+        if (!options.restoreService) throw new Error("Restore service is unavailable.");
+        const body = await readJson(request);
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          throw new InvalidRecordError("Restore request body must be an object.");
+        }
+        const restoreDays = (body as { restoreDays?: unknown }).restoreDays;
+        if (typeof restoreDays !== "number" || !Number.isSafeInteger(restoreDays) || restoreDays < 1 || restoreDays > 30) {
+          throw new InvalidRecordError("restoreDays must be an integer between 1 and 30.");
+        }
+        const identityId = decodeURIComponent(restoreRequestMatch[1] ?? "");
+        const recordId = decodeURIComponent(restoreRequestMatch[2] ?? "");
+        await admitUsage("record.restore.request", context, id);
+        const restore = await options.restoreService.requestRestore(context, {
+          identityId,
+          recordId,
+          requestId: id,
+          restoreDays,
+        });
+        await audit({
+          event: "restore.requested",
+          tenantId: context.tenantId,
+          subjectId: context.subjectId,
+          identityId,
+          recordId,
+          requestId: id,
+          timestamp: new Date().toISOString(),
+        });
+        response.setHeader("location", "/v1/restores/" + encodeURIComponent(restore.restoreId));
+        writeJson(response, 202, { restore });
+        return;
+      }
       const match = parsedUrl.pathname.match(/^\/v1\/identities\/([^/]+)\/records(?:\/([^/]+))?$/);
       if (!match) {
         writeJson(response, 404, { error: "not_found", requestId: id });
@@ -193,7 +251,7 @@ export function createMisApiServer(options: {
         await audit({ event: "request.denied", ...(context ? { tenantId: context.tenantId, subjectId: context.subjectId } : {}), requestId: id, timestamp: new Date().toISOString() }).catch(() => undefined);
       }
       writeJson(response, status, {
-        error: status === 500 ? "internal_error" : status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status === 409 ? (error instanceof StorageQuotaExceededError ? "storage_quota_exceeded" : error instanceof DuplicateUsageEventError ? "request_already_admitted" : error instanceof IdempotencyConflictError ? "idempotency_conflict" : "version_conflict") : status === 413 ? "payload_too_large" : status === 429 ? (error instanceof MonthlyRequestQuotaExceededError ? "monthly_request_quota_exceeded" : "rate_limited") : status === 428 ? "precondition_required" : "invalid_request",
+        error: status === 500 ? "internal_error" : status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status === 409 ? (error instanceof StorageQuotaExceededError ? "storage_quota_exceeded" : error instanceof DuplicateUsageEventError ? "request_already_admitted" : error instanceof IdempotencyConflictError || error instanceof RestoreOperationConflictError ? "idempotency_conflict" : error instanceof RestoreNotRequiredError ? "restore_not_required" : "version_conflict") : status === 413 ? "payload_too_large" : status === 429 ? (error instanceof MonthlyRequestQuotaExceededError ? "monthly_request_quota_exceeded" : "rate_limited") : status === 428 ? "precondition_required" : "invalid_request",
         requestId: id,
       });
     }
@@ -204,7 +262,7 @@ if (process.env.MIS_API_AUTOSTART === "true") {
   const port = Number(process.env.PORT ?? 8080);
   const service = new IdentityRecordService(createIdentityRecordRepository(), undefined, undefined, createRecordActivityTracker());
   const usage = new UsageMeteringService(createUsageRepository());
-  const server = createMisApiServer({ service, verifyToken: createJwtVerifier(), usage });
+  const server = createMisApiServer({ service, verifyToken: createJwtVerifier(), usage, restoreService: createStorageRestoreService() });
   server.listen(port, "0.0.0.0", () => {
     const address = server.address() as AddressInfo;
     process.stdout.write(`MIS API listening on ${address.address}:${address.port}\n`);
