@@ -69,3 +69,59 @@ export async function authenticateBearer(
     throw new AuthenticationError();
   }
 }
+
+/**
+ * Separate MCS operator/workload verifier. MIS customer tokens must not be
+ * accepted for internal control-plane operations; issuer and audience are
+ * configured independently from the customer API.
+ */
+export function createMcsJwtVerifier(): TokenVerifier {
+  const jwksUrl = new URL(requiredEnv("MIS_MCS_JWKS_URL"));
+  if (jwksUrl.protocol !== "https:") throw new Error("MIS_MCS_JWKS_URL must use HTTPS.");
+  const issuer = requiredEnv("MIS_MCS_JWT_ISSUER");
+  const audience = requiredEnv("MIS_MCS_JWT_AUDIENCE");
+  const jwks = createRemoteJWKSet(jwksUrl);
+  return async (token) => {
+    const { payload } = await jwtVerify(token, jwks, {
+      issuer,
+      audience,
+      algorithms: ["RS256", "ES256"],
+      clockTolerance: 5,
+    });
+    return payload;
+  };
+}
+
+export interface McsOperatorContext {
+  readonly actorId: string;
+  readonly scopes: readonly string[];
+}
+
+export function mcsOperatorContextFromClaims(claims: JWTPayload): McsOperatorContext {
+  const actorId = claimString(claims.sub);
+  const rawScopes = claims.scope ?? claims.scp;
+  const scopes = Array.isArray(rawScopes)
+    ? rawScopes.filter((value): value is string => typeof value === "string")
+    : typeof rawScopes === "string"
+      ? rawScopes.split(/\s+/).filter(Boolean)
+      : [];
+  if (!actorId || actorId.length > 128 || !scopes.includes("mcs.mis.tenants.manage")) {
+    throw new AuthenticationError("MCS tenant-management authorization is required.");
+  }
+  return { actorId, scopes };
+}
+
+export async function authenticateMcsBearer(
+  authorization: string | undefined,
+  verifyToken: TokenVerifier,
+): Promise<McsOperatorContext> {
+  const match = authorization?.match(/^Bearer\s+([^\s]+)$/i);
+  const token = match?.[1];
+  if (!token) throw new AuthenticationError();
+  try {
+    return mcsOperatorContextFromClaims(await verifyToken(token));
+  } catch (error) {
+    if (error instanceof AuthenticationError) throw error;
+    throw new AuthenticationError();
+  }
+}
