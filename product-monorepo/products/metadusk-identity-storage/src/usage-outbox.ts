@@ -139,7 +139,7 @@ export interface UsageEventDelivery {
 }
 
 export interface UsageEventSink {
-  /** Must be idempotent by event.eventId; receives only a PII-free usage projection. */
+  /** Must be idempotent by the tenantId + eventId pair; receives only a PII-free usage projection. */
   deliver(event: UsageEventDelivery): Promise<void>;
 }
 export interface VerifiedUsageTenantInventory {
