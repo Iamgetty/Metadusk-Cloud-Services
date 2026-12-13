@@ -3,39 +3,42 @@
 ## Runtime requirements
 
 - Node.js 24 or the supplied container image.
-- A dedicated workload identity with short-lived AWS credentials from the AWS SDK default credential chain.
-- DynamoDB table configured through `MIS_IDENTITY_RECORDS_TABLE`.
-- An approved machine-to-machine identity issuer exposing a JWKS endpoint over HTTPS.
+- Dedicated workload identity with short-lived AWS credentials from the AWS SDK default credential chain.
+- DynamoDB hot table configured through `MIS_IDENTITY_RECORDS_TABLE`.
+- Approved machine-to-machine identity issuer exposing JWKS over HTTPS.
+- For warm/cold reads, configure the corresponding warm table and archive bucket/KMS settings.
 
-## Required environment
+## Environment configuration
 
 | Variable | Purpose |
 |---|---|
-| `MIS_IDENTITY_RECORDS_TABLE` | Exact DynamoDB table name |
+| `MIS_IDENTITY_RECORDS_TABLE` | Exact DynamoDB hot table name |
 | `AWS_REGION` | AWS region, initially `eu-north-1` |
-| `MIS_JWKS_URL` | HTTPS JWKS endpoint used to verify signing keys |
-| `MIS_JWT_ISSUER` | Exact expected JWT issuer |
-| `MIS_JWT_AUDIENCE` | Expected API audience |
-| `PORT` | HTTP listen port, default 8080 |
-| `MIS_API_AUTOSTART` | Set to `true` for the customer API process entrypoint |\n| `MIS_MCS_JWKS_URL` | Separate HTTPS JWKS endpoint for MCS operator/workload tokens |\n| `MIS_MCS_JWT_ISSUER` | Exact expected MCS token issuer |\n| `MIS_MCS_JWT_AUDIENCE` | Dedicated MCS control-plane audience |
+| `MIS_JWKS_URL` | HTTPS customer-token JWKS endpoint |
+| `MIS_JWT_ISSUER` | Exact expected customer JWT issuer |
+| `MIS_JWT_AUDIENCE` | Expected customer API audience |
+| `PORT` | Customer API listen port, default 8080 |
+| `MIS_API_AUTOSTART` | Set to `true` for customer API process entrypoint |
+| `MIS_WARM_IDENTITY_RECORDS_TABLE` | Optional separate DynamoDB Standard-IA warm table |
+| `MIS_ARCHIVE_BUCKET` | Private S3 archive bucket |
+| `MIS_ARCHIVE_KMS_KEY_ID` | KMS key used for archive SSE-KMS |
+| `MIS_MCS_JWKS_URL` | Separate HTTPS JWKS endpoint for MCS operator/workload tokens |
+| `MIS_MCS_JWT_ISSUER` | Exact expected MCS token issuer |
+| `MIS_MCS_JWT_AUDIENCE` | Dedicated MCS control-plane audience |
+| `MIS_ARCHIVE_READS_ENABLED` | Set to `true` only in lifecycle transition workers after the customer API archive read path is deployed; otherwise source payload cleanup remains deferred |
 
-Do not place AWS access keys, signing private keys, client secrets or production tokens in environment files, container images or source control. Use a workload role and a managed secret/identity provider.
+Do not place AWS access keys, signing private keys, client secrets or production tokens in environment files, container images or source control. Use workload roles and managed identity/secret providers.
 
-## JWT contract
+## Customer JWT contract
 
-The API accepts signed JWT bearer tokens verified against the configured remote JWKS. It restricts accepted algorithms to RS256 and ES256 and validates issuer, audience and signature. Required claims:
-
+The customer API accepts signed bearer JWTs verified against the configured remote JWKS. It restricts accepted algorithms to RS256 and ES256 and validates signature, issuer and audience. Required claims:
 - `sub`: registered client application subject.
-- `tenant_id`: opaque tenant identifier issued by the trusted identity provider.
-- `scope` or `scp`: one or more scopes.
+- `tenant_id`: opaque tenant identifier bound by the trusted issuer.
+- `scope` or `scp`: one or more of `mis.records.read`, `mis.records.write`.
 
-Supported scopes:
-- `mis.records.read`
-- `mis.records.write`
+Tenant identity is never accepted from a body, query parameter or client-controlled header. See [DII Machine Identity Integration Contract](DII-MACHINE-IDENTITY-INTEGRATION.md).
 
-The API never trusts a tenant ID in a body, query parameter or client-controlled tenant header. The tenant comes only from the verified JWT.
-
-## Local run
+## Customer API run
 
 ```sh
 npm install
@@ -43,7 +46,7 @@ npm run typecheck
 npm test
 npm run build
 cp .env.example .env
-# Configure the issuer settings and AWS workload credentials securely.
+# Configure issuer settings and AWS workload identity securely.
 npm start
 ```
 
@@ -56,50 +59,38 @@ docker run --rm -p 8080:8080 --env-file .env metadusk-mis-api
 
 Production deployments should inject configuration from the platform's secret/configuration manager and attach a dedicated workload role. Do not bake `.env` into the image.
 
-## API examples
+## Customer API behavior
 
-Create a record:
+- Updates/deletes require `If-Match` with the current integer record version.
+- Customer-safe `storageStatus` values are HOT, WARM, ARCHIVED and ARCHIVE_PENDING.
+- WARM records are read through the warm table and rehydrated to hot before update/delete.
+- Glacier Instant Retrieval records can be read directly after archival.
+- Glacier Flexible/Deep Archive records require an unexpired restore window. GET/list and mutation return HTTP 409 `restore_required` until available.
+- A list page containing an unavailable cold record returns `restore_required`; the API does not silently omit records or return empty placeholders.
+- Internal archive references, digests, DynamoDB keys and AWS identifiers are never returned.
 
-```sh
-curl -X POST "$MIS_API_URL/v1/identities/identity_0001/records" \
-  -H "Authorization: Bearer $MIS_ACCESS_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"recordType":"CONTACT_PROFILE","schemaVersion":1,"data":{"displayName":"Example"}}'
-```
+## Separate MCS tenant control plane
 
-Read a record:
+The internal server is created with `createInternalControlPlaneServer()` and is not auto-started by the customer API entrypoint. It provides:
+- `POST /internal/v1/tenants`
+- `GET /internal/v1/tenants/{tenantId}`
+- `PATCH /internal/v1/tenants/{tenantId}/status`
 
-```sh
-curl "$MIS_API_URL/v1/identities/identity_0001/records/$MIS_RECORD_ID" \
-  -H "Authorization: Bearer $MIS_ACCESS_TOKEN"
-```
+It uses a separate MCS JWT verifier and the `mcs.mis.tenants.manage` scope. Tenant activation additionally requires `mcs.mis.tenants.approve` and an approver different from the creator. Run it as a separate service behind private networking; never bind it to the public customer listener. See [Tenant Control Plane](TENANT-CONTROL-PLANE.md) and [Tenant Onboarding Runbook](TENANT-ONBOARDING-RUNBOOK.md).
 
-Updates and deletes require `If-Match` with the current integer record version. A stale version receives HTTP 409.
+## Worker boundaries
+
+The customer API process does not start lifecycle, usage-outbox or restore workers. Explicit factories exist for:
+- Lifecycle transition worker. It may remove a cold source payload only when `MIS_ARCHIVE_READS_ENABLED=true`, the archive read/rehydration adapter is configured, destination and manifest are verified, the lease is valid and the tenant remains suspended. Otherwise it returns SOURCE_RETAINED and the durable operation remains resumable at SOURCE_COMMITTED.
+- Glacier restore worker. It claims durable leases, requests/polls retrieval, verifies restored content and updates manifest/ledger. It is not auto-started.
+- Usage outbox runner. MCS must supply a verified tenant inventory and an idempotent sink; delivery is at-least-once.
+
+No scheduler, sink, queue, Lambda, production worker or AWS resource is created by the repository code.
 
 ## Operational notes and limitations
 
 - `/healthz` is an unauthenticated liveness endpoint and does not prove DynamoDB readiness.
-- The current process-local IP rate limiter is a basic single-instance guard, not a distributed production quota system. Enforce production quotas at the API gateway/WAF or a shared rate-limit store.
-- Audit events are structured JSON written to stdout; production log collection must forward and retain this stream with access controls and retention.
-- No client credential issuance, tenant provisioning, API gateway, billing or production deployment is created by this code.
-- Do not expose the API publicly until a production machine-identity issuer is configured, IAM is attached, distributed throttling and audit retention are enabled, and security tests are reviewed.
-
-
-## Usage outbox worker primitive
-
-The internal worker implementation is in `src/usage-outbox.ts`; `createUsageOutboxRepository()` constructs its DynamoDB repository using the same MIS table and AWS SDK workload credential chain. The runner is deliberately not started by the public API process.
-
-MCS must provide:
-- A complete, trusted tenant-ID inventory from the tenant control plane. The worker processes one tenant per bounded run and does not enumerate tenants or perform a table Scan.
-- An approved downstream sink. The sink must durably deduplicate by the usage event's `eventId`; delivery is at-least-once.
-- A scheduler/worker runtime with least-privilege `dynamodb:Query` and `dynamodb:UpdateItem` permissions on the exact MIS table ARN.
-- Monitoring and an operator workflow to inspect and safely replay `DEAD_LETTER` events.
-
-The runner uses conditional leases to prevent concurrent workers from owning the same event, reclaims expired leases, retries failures with exponential backoff and moves events to `DEAD_LETTER` after the configured maximum attempts (default 12). The current code supplies the worker primitive only: no scheduler, tenant inventory integration, sink, Lambda, queue or AWS resource is created.
-
-
-## Separate MCS tenant control plane
-
-The internal control-plane server is created with `createInternalControlPlaneServer()` and is deliberately not auto-started by the customer API entrypoint. It uses a separate MCS JWT verifier and the `mcs.mis.tenants.manage` scope. It provides tenant provision, metadata read and version-checked status-transition routes under `/internal/v1/tenants`.
-
-Run it as a distinct service/listener behind private networking and MCS workload identity. Do not bind it to the customer-facing listener or expose it publicly. MCS must provide the dedicated token issuer/audience/JWKS configuration, private networking, audit sink/retention and operator review process. The code does not provision these infrastructure controls.
+- The current process-local IP rate limiter is a single-instance guard, not a distributed production quota system.
+- Audit events are structured JSON on stdout; production log collection must forward and retain them with access controls and retention.
+- Restore expiry cleanup, retrieval cost estimation/disclosure, production worker scheduling, real AWS integration, security review and disaster-recovery qualification remain outstanding.
+- CI runs a DynamoDB Local integration suite for hot CRUD, metering, warm movement, read-through and rehydration. It is not proof of real AWS service configuration or production readiness.
