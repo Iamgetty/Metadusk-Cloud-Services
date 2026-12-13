@@ -27,7 +27,7 @@ The canonical product workspace currently exists on the open PR branch, not yet 
 
 **Rules:** PR #5 → PR #6 is the only active merge chain. Do not merge PR #4 or recreate its files in the canonical workspace. Keep `services/storage/mis/` as a pointer/documentation location only; implementation belongs in the canonical product directory. No PR merge, AWS provisioning, paid retrieval or deployment without explicit approval.
 
-**Latest checked branch verification:** PR #6 head `5adac10b8b694ba59ae6e6969dfbaf9794e59a8e`; CI run #239 passed type-check, production build and tests. Earlier runs #231–#238 failed during the restore-worker iteration; #239 is the passing verification on the current head. CI success proves the repository checks only, not AWS integration or production readiness.
+**Latest checked branch verification:** PR #6 head `de8435e25ddb3fce0674e472405448387ea05acd`; CI run #245 passed type-check, production build and tests. Runs #239–#245 passed on their respective heads; earlier runs #231–#238 failed during restore-worker iteration. CI success proves repository checks only, not AWS integration or production readiness.
 
 ## 3. Three-programme delivery structure
 
@@ -65,26 +65,26 @@ Do not begin Programme 2 or Programme 3 implementation while Programme 1 is inco
 Each batch has one bounded outcome. A batch is not complete merely because a type or interface exists. Completion requires implementation, relevant tests, exact-head CI, documentation alignment and its stated evidence. Do not reopen completed batches unless a new test, defect or changed requirement demonstrates a real gap.
 
 ### Stage 0 — Product definition and repository control
-**Status: Definition complete; merge/acceptance gate outstanding.**
+**Status: Product definition and documentation consolidated; canonical-path merge gate outstanding.**
 
 | Batch | Work | Status |
 |---|---|---|
 | 0.1 | Define product purpose, ownership, customer model, exclusions and MIVC/DII/MTS boundaries | DONE |
 | 0.2 | Establish canonical product-monorepo location and pointer directory | IMPLEMENTED IN PR #5; awaiting merge |
 | 0.3 | Reconcile PR history and remove duplicate/competing implementation paths | REVIEWED; PR #4 identified as superseded; do not merge |
-| 0.4 | Keep roadmap, architecture and implementation status aligned | IN PROGRESS — this document update |
+| 0.4 | Keep roadmap, architecture and implementation status aligned | DONE — master roadmap, README, lifecycle architecture, source map and integration guide reconciled |
 
 **Exit gate:** canonical path accepted; one implementation location; PR dependency order clear.
 
 ### Stage 1 — Secure customer record API and hot storage
-**Status: Core implementation present; security qualification remains.**
+**Status: Core implementation present; HTTP tenant-isolation regression matrix added; security and integration qualification remain.**
 
 | Batch | Work | Status |
 |---|---|---|
 | 1.1 | Record create/read/update/delete domain service and DynamoDB adapter | IMPLEMENTED |
 | 1.2 | Tenant-derived authorization, JWT/JWKS validation, scopes, prohibited-secret validation, optimistic concurrency | IMPLEMENTED; independent security review pending |
 | 1.3 | Query-only identity pagination, request limits, customer-safe record projection and audit events | IMPLEMENTED; API contract conformance review pending |
-| 1.4 | Foreign-tenant HTTP negative tests for GET/list/update/delete and authorization edge cases | PARTIAL — service-level isolation exists; complete HTTP matrix pending |
+| 1.4 | Foreign-tenant HTTP negative tests for GET/list/update/delete and authorization edge cases | IMPLEMENTED — HTTP regression test covers cross-tenant GET/list/update/delete and confirms owner data remains unchanged; exact-head CI #245 passed |
 | 1.5 | Validate DynamoDB expressions/transactions, concurrent writes and stale-version races against an isolated AWS test environment | NOT STARTED — requires approval and isolated test plan |
 | 1.6 | JWKS rotation/cache refresh, token expiry/clock skew, distributed throttling and OpenAPI/server conformance | NOT STARTED |
 
@@ -210,8 +210,8 @@ Approved direction:
 
 Only work on the next incomplete batch in Programme 1, in this order:
 
-1. **Repository consolidation:** finish this roadmap/doc alignment; keep PR #5 → PR #6 dependency and PR #4 out of the merge path.
-2. **Stage 1 close-out:** cross-tenant HTTP negative matrix, OpenAPI/server conformance and isolated DynamoDB integration test plan.
+1. **Repository consolidation:** documentation alignment is complete; PR #5 → PR #6 acceptance remains an explicit merge gate. PR #4 stays out of the merge path.
+2. **Stage 1 close-out:** cross-tenant HTTP negative matrix is implemented; next finish OpenAPI/server conformance, JWT rotation/expiry qualification, then isolated DynamoDB integration tests.
 3. **Stage 2:** define trusted MCS workload/operator authentication, then wire tenant provisioning and application onboarding. Do not invent an internal auth contract.
 4. **Stage 3:** implement recoverable request/idempotency semantics, then connect the usage outbox sink/scheduler and reconciliation.
 5. **Stage 4:** implement warm Standard-IA adapter; then archived GET/list and restore rehydration; then expiry cleanup and cost disclosure. Keep source payload cleanup disabled until all safeguards pass.
