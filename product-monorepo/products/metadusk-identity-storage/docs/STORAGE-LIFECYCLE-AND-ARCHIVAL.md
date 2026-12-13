@@ -119,3 +119,16 @@ Implemented on the MIS branch:
 - Added tests for tenant partitioning, payload exclusion, monotonic timestamps and service-level activity capture.
 
 Existing records without an activity marker remain ineligible for age-based archival until activity is recorded or MCS supplies an independently verified activity baseline. Do not automatically substitute `createdAt` or `updatedAt` for read activity. The lifecycle inventory/reconciliation worker must join each record with its activity marker and fail closed if the marker is missing or inconsistent.
+
+
+## Verified lifecycle candidate inventory
+
+Implemented in `src/storage-lifecycle-inventory.ts`:
+- Requires an MCS-attested complete identity inventory; duplicate identity IDs are rejected.
+- Uses strongly consistent DynamoDB `Query` operations on each tenant/identity partition, with pagination, to load `RECORD#` records and `ACTIVITY#RECORD#` metadata. It never uses table Scan.
+- Joins activity metadata to records by record ID and validates tenant, identity, entity type and timestamp consistency.
+- Requires independently verified MCS policy metadata for every record: legal hold, retention expiry, archival approval and raw-document classification. Missing/unverified policy metadata aborts inventory generation.
+- Missing activity marker remains absent in the candidate, causing the lifecycle evaluator to fail closed.
+- The inventory reader is read-only and does not move, delete or mutate data.
+
+The inventory reader assumes the configured source table is the hot DynamoDB Standard table. It currently emits HOT candidates only; warm/cold source inventory and tier-aware restoration are future adapters.
