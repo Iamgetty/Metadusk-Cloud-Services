@@ -12,7 +12,7 @@
 | Warm | Separate DynamoDB Standard-IA table | Infrequent records with DynamoDB access latency | Atomic mover, hot-pointer read-through and rehydration implemented; table/IaC not provisioned |
 | Cold | S3 Glacier Instant Retrieval, Flexible Retrieval or Deep Archive | Long-term archive | S3 SSE-KMS adapter, manifest, async restore worker, archive-aware read and rehydration implemented; bucket/KMS/IAM not provisioned |
 
-DynamoDB table class applies to the whole table, not individual items. Warm storage must use a separate table. Hot and warm tables must be in the same AWS account and region for the cross-table DynamoDB transaction. The existing `mis-identity-records` table remains the intended hot store; its AWS configuration is user-reported and has not been independently inspected.
+DynamoDB table class applies to the whole table, not individual items. Warm storage must use a separate table. Hot and warm tables must be in the same AWS account and region for the cross-table DynamoDB transaction. The existing `mis-identity-records` table is verified read-only as ACTIVE in `eu-north-1`, PAY_PER_REQUEST, STANDARD, with PK/SK String, deletion protection and 35-day PITR enabled. See [AWS Environment Baseline](AWS-ENVIRONMENT-BASELINE.md).
 
 ## Lifecycle safety controls
 
@@ -36,7 +36,7 @@ Customer GET/list resolves the hot pointer, reads the warm payload consistently 
 
 Customer update/delete automatically rehydrates a warm record to hot in a transaction before applying the requested mutation. The warm item is deleted only in the same transaction that restores the verified payload to the hot record. Storage-byte accounting remains unchanged by tier movement.
 
-Configure `MIS_WARM_IDENTITY_RECORDS_TABLE` only after a separate DynamoDB table has been provisioned as `STANDARD_INFREQUENT_ACCESS` through reviewed IaC and least-privilege IAM. No warm table has been provisioned. CI now includes an ephemeral DynamoDB Local integration test for hot CRUD, quota accounting, warm movement, read-through and rehydration; this is not a substitute for AWS integration testing.
+Configure `MIS_WARM_IDENTITY_RECORDS_TABLE` only after a separate DynamoDB table has been provisioned as `STANDARD_INFREQUENT_ACCESS` through reviewed IaC and least-privilege IAM. AWS inspection confirms no warm table exists yet. CI now includes an ephemeral DynamoDB Local integration test for hot CRUD, quota accounting, warm movement, read-through and rehydration; this is not a substitute for AWS integration testing.
 
 ## Cold S3 Glacier archive
 
@@ -104,4 +104,4 @@ The cleanup transaction removes only the payload field; the hot pointer remains 
 
 ## Infrastructure and approval boundary
 
-No warm table, archive bucket, KMS key, IAM role/policy, scheduler, queue or production worker has been provisioned by this implementation. No paid retrieval, deployment or production cleanup has been performed. AWS integration, IaC, security review and operational qualification remain required. Any AWS resource creation, IAM change, live retrieval or production deployment requires separate explicit approval.
+No warm table, MIS archive bucket, dedicated MIS KMS key, IAM role/policy, scheduler, queue or production worker has been provisioned by this implementation. No paid retrieval, deployment or production cleanup has been performed. AWS integration, IaC, security review and operational qualification remain required. Any AWS resource creation, IAM change, live retrieval or production deployment requires separate explicit approval.
