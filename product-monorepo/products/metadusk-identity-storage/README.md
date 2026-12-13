@@ -18,7 +18,7 @@ MIS is a managed, multi-tenant store for approved identity-related records and m
 
 ## Delivery roadmap
 
-See [Master Roadmap](ROADMAP.md) for staged delivery batches, implementation status, PR dependencies and the exact next execution queue. See [Client Integration Guide](docs/CLIENT-INTEGRATION-GUIDE.md) and [Storage Lifecycle and Archival](docs/STORAGE-LIFECYCLE-AND-ARCHIVAL.md).
+Delivery is governed by three programmes: Programme 1 (Stages 0–4: Foundation and Core Platform), Programme 2 (Stages 5–6: Governance and Production Operations), and Programme 3 (Stages 7–8: Developer and Customer Launch). Programme 1 is the active priority and must pass its exit gate before Programme 2 begins. See [Master Roadmap](ROADMAP.md) for batches, implementation status, PR dependencies and execution order. See [Client Integration Guide](docs/CLIENT-INTEGRATION-GUIDE.md) and [Storage Lifecycle and Archival](docs/STORAGE-LIFECYCLE-AND-ARCHIVAL.md).
 
 ## Product workspace
 
