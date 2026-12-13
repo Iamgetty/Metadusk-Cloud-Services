@@ -3,6 +3,7 @@ import { createMcsJwtVerifier } from "./auth.js";
 import { createMisInternalControlPlaneServer } from "./internal-control-plane-server.js";
 import { S3Client } from "@aws-sdk/client-s3";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { DynamoDbTenantRateLimiter } from "./distributed-rate-limit.js";
 import { DynamoDbIdentityRecordRepository } from "./dynamodb-identity-record-repository.js";
 import { DynamoDbArchivedRecordRepository } from "./dynamodb-archived-record.js";
 import { DynamoDbTenantMetadataRepository, TenantControlPlaneService } from "./tenant-control-plane.js";
@@ -206,4 +207,10 @@ export function createWarmStorageMover() {
   const warmTableName = process.env.MIS_WARM_IDENTITY_RECORDS_TABLE;
   if (!warmTableName) throw new Error("MIS_WARM_IDENTITY_RECORDS_TABLE is required for warm-tier movement.");
   return new DynamoDbWarmStorageMover(createDocumentClient(), requiredTableName(), warmTableName);
+}
+
+
+/** Creates the cross-instance tenant API rate limiter on the MIS table. */
+export function createTenantRateLimiter() {
+  return new DynamoDbTenantRateLimiter(createDocumentClient(), requiredTableName());
 }
