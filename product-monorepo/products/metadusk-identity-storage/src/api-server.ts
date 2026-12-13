@@ -17,6 +17,7 @@ import { TenantRateLimitExceededError, type TenantRateLimiter } from "./distribu
 const MAX_BODY_BYTES = 64 * 1024;
 const WINDOW_MS = 60_000;
 const MAX_REQUESTS_PER_WINDOW = 120;
+const MAX_LOCAL_RATE_LIMIT_KEYS = 10_000;
 
 type AuditEvent = {
   event: "record.created" | "record.read" | "record.updated" | "record.deleted" | "restore.requested" | "restore.status.read" | "request.denied";
@@ -155,6 +156,15 @@ export function createMisApiServer(options: {
       const ip = request.socket.remoteAddress ?? "unknown";
       const window = windows.get(ip);
       if (!window || started - window.start >= WINDOW_MS) {
+        if (!window && windows.size >= MAX_LOCAL_RATE_LIMIT_KEYS) {
+          for (const [key, value] of windows) {
+            if (started - value.start >= WINDOW_MS) windows.delete(key);
+          }
+          if (windows.size >= MAX_LOCAL_RATE_LIMIT_KEYS) {
+            writeJson(response, 429, { error: "rate_limited", requestId: id });
+            return;
+          }
+        }
         windows.set(ip, { start: started, count: 1 });
       } else {
         window.count += 1;
