@@ -12,7 +12,7 @@ paths:
   /internal/v1/usage-outbox/scheduler/run:
     post:
       operationId: runUsageOutboxScheduler
-      description: Invoke one bounded MCS-owned usage-outbox scheduling pass. Requires mcs.mis.usage.scheduler.invoke. The caller must send an empty JSON object and cannot supply tenant IDs, cursors or execution overrides. MIS obtains eligible tenants only from its injected authenticated MCS inventory provider. Scheduling remains disabled unless explicit runtime bounds, the MCS usage sink and tenant-inventory provider are configured. This route does not create or start a scheduled job.
+      description: Invoke one bounded MCS-owned usage-outbox scheduling pass. Requires mcs.mis.usage.scheduler.invoke. The caller sends an empty JSON object and cannot supply tenant IDs, cursors or execution overrides. MIS obtains eligible tenants only from its authenticated MCS inventory provider. Scheduling remains disabled unless explicit runtime bounds, the MCS usage sink and tenant-inventory provider are configured. This route does not create or start a scheduled job.
       requestBody:
         required: true
         content:
@@ -22,40 +22,13 @@ paths:
               additionalProperties: false
               properties: {}
       responses:
-        '200':
-          description: Bounded invocation summary and per-tenant processing statuses
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required: [invocation, summary, results]
-                properties:
-                  invocation:
-                    type: object
-                    additionalProperties: false
-                    required: [actorId, completedAt]
-                    properties:
-                      actorId: { type: string, maxLength: 128 }
-                      completedAt: { type: string, format: date-time }
-                  summary:
-                    type: object
-                    additionalProperties: false
-                    required: [attempted, processed, leaseBusy, failed]
-                    properties:
-                      attempted: { type: integer, minimum: 0, maximum: 100 }
-                      processed: { type: integer, minimum: 0, maximum: 100 }
-                      leaseBusy: { type: integer, minimum: 0, maximum: 100 }
-                      failed: { type: integer, minimum: 0, maximum: 100 }
-                  results:
-                    type: array
-                    maxItems: 100
-                    items:
-                      type: object
-                      additionalProperties: false
-                      required: [tenantId, status]
-                      properties:
-                        tenantId: { type: string, pattern: '^tnt_[A-Za-z0-9_-]{16,80}  /internal/v1/tenants:
+        '200': { description: Bounded invocation summary and per-tenant processing statuses }
+        '400': { description: Invalid or unsupported request body }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS usage scheduler invocation scope required }
+        '500': { description: Scheduler invocation failed; internal details are not returned }
+        '503': { description: Scheduler disabled, configuration incomplete or dependencies unavailable }
+  /internal/v1/tenants:
     post:
       operationId: provisionTenantOutsideOrganisationReview
       description: Exceptional operator-only tenant provisioning. Normal customer onboarding must use an approved organisation review and the review provision route. Requires both mcs.mis.tenants.manage and mcs.mis.tenants.provision.unreviewed.
@@ -326,10 +299,3 @@ components:
       name: tenantId
       required: true
       schema: { type: string, pattern: '^tnt_[A-Za-z0-9_-]{16,80}$' }
- }
-                        status: { type: string, enum: [PROCESSED, LEASE_BUSY, FAILED] }
-        '400': { description: Invalid or unsupported request body }
-        '401': { description: Invalid MCS bearer token }
-        '403': { description: MCS usage scheduler invocation scope required }
-        '500': { description: Scheduler invocation failed; internal details are not returned }
-        '503': { description: Scheduler disabled, configuration incomplete or dependencies unavailable }
