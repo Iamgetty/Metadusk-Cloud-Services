@@ -234,3 +234,28 @@ test("DynamoDB checkpoint store renews only an active lease owned by the invocat
   assert.match(renew.input.ConditionExpression ?? "", /leaseOwner = :owner/);
   assert.match(renew.input.ConditionExpression ?? "", /leaseUntil > :now/);
 });
+
+
+test("scheduler stops processing and preserves cursor when tenant lease renewal is lost", async () => {
+  const checkpoints = new MemoryCheckpoints();
+  checkpoints.checkpoints.set(tenantA, { tenantId: tenantA, revision: 8, cursor });
+  checkpoints.renewTenantLease = async () => false;
+  let runnerStarted = false;
+  const runner = {
+    async runTenant(_tenantId: string, _cursor?: unknown, renew?: () => Promise<void>) {
+      runnerStarted = true;
+      await renew?.();
+      return emptyResult;
+    },
+  } as unknown as UsageOutboxRunner;
+  const scheduler = new UsageOutboxScheduler(runner, checkpoints, {
+    owner: "scheduler_worker_0009",
+    now: () => new Date("2026-12-14T10:00:00.000Z"),
+  });
+  const result = await scheduler.runOnce({ verified: true, tenantIds: [tenantA] });
+  assert.equal(runnerStarted, true);
+  assert.equal(result[0]?.status, "FAILED");
+  assert.match(result[0]?.error ?? "", /lease was lost/);
+  assert.equal(checkpoints.checkpoints.get(tenantA)?.revision, 8);
+  assert.equal(checkpoints.checkpoints.get(tenantA)?.cursor?.SK, "USAGE_EVENT#page-1");
+});
