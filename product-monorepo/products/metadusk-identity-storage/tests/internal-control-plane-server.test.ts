@@ -6,7 +6,7 @@ import { createMisInternalControlPlaneServer } from "../src/internal-control-pla
 import { GetCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbLifecyclePolicyControlPlane } from "../src/lifecycle-policy-control-plane.js";
-import { UsageDeadLetterReplayService } from "../src/usage-outbox.js";
+import { UsageDeadLetterReplayService, UsageDeadLetterReviewService } from "../src/usage-outbox.js";
 import type { UsageReconciliationService } from "../src/usage-reconciliation.js";
 import {
   TenantControlPlaneService,
@@ -283,4 +283,46 @@ test("private MCS control plane exposes scoped usage reconciliation and audited 
     body: JSON.stringify({ month: "2026-12", apply: true }),
   });
   assert.equal(forbidden.status, 403);
+});
+
+
+test("private MCS dead-letter review route requires its read scope and returns only safe event metadata", async (t) => {
+  const calls: unknown[] = [];
+  const usageDeadLetterReview = new UsageDeadLetterReviewService({
+    async listDeadLetters(tenant, limit, cursor) {
+      calls.push({ tenant, limit, cursor });
+      return {
+        events: [{
+          tenantId: tenant, eventId: "event_usage_0001", operation: "record.create",
+          month: "2026-12", admittedAt: "2026-12-13T00:00:00.000Z",
+          attempts: 12, deliveryStatus: "DEAD_LETTER",
+        }],
+        nextCursor: { PK: `TENANT#${tenant}`, SK: "USAGE_EVENT#event_usage_0001" },
+        evaluatedCount: 25,
+      };
+    },
+  });
+  const server = createMisInternalControlPlaneServer({
+    tenants: new TenantControlPlaneService(new MemoryTenantRepository()),
+    verifyMcsToken: async (token) => ({
+      sub: "mcs_usage_reviewer",
+      scope: token === "reviewer" ? "mcs.mis.usage.deadletter.read" : "mcs.mis.tenants.read",
+    }),
+    usageDeadLetterReview,
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address() as AddressInfo;
+  const url = `http://127.0.0.1:${address.port}/internal/v1/tenants/${tenantId}/usage-events/dead-letters?limit=25`;
+  const forbidden = await fetch(url, { headers: { authorization: "Bearer viewer" } });
+  assert.equal(forbidden.status, 403);
+  const response = await fetch(url, { headers: { authorization: "Bearer reviewer" } });
+  assert.equal(response.status, 200);
+  const body = await response.json() as { events: Array<Record<string, unknown>>; nextCursor: string; evaluatedCount: number };
+  assert.equal(body.events[0]?.deliveryStatus, "DEAD_LETTER");
+  assert.equal("requestFingerprint" in (body.events[0] ?? {}), false);
+  assert.equal("lastError" in (body.events[0] ?? {}), false);
+  assert.equal(typeof body.nextCursor, "string");
+  assert.deepEqual(calls, [{ tenant: tenantId, limit: 25, cursor: undefined }]);
 });
