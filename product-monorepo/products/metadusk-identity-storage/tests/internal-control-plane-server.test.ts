@@ -332,6 +332,9 @@ test("private MCS dead-letter review route requires its read scope and returns o
 test("MCS usage scheduler route requires its scope and enabled runtime configuration", async (t) => {
   const invocations: unknown[] = [];
   const scheduler = {
+    matchesRuntimeBounds(maxTenantsPerRun: number, leaseMilliseconds: number) {
+      return maxTenantsPerRun === 10 && leaseMilliseconds === 90_000;
+    },
     async runOnceForMcs(context: unknown, provider: unknown) {
       const tenantIds = await (provider as { listEligibleTenantIds(context: unknown): Promise<readonly string[]> }).listEligibleTenantIds(context);
       invocations.push({ context, provider, tenantIds });
