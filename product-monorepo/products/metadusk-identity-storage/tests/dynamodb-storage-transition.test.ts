@@ -263,3 +263,81 @@ test("retains source payload when customer archive pointer preflight throws", as
   );
   assert.equal(commands.some((command) => command.name === "TransactWriteCommand"), false);
 });
+
+
+test("recovers idempotently when cleanup transaction commits but its response is lost", async () => {
+  const leaseId = Buffer.from(JSON.stringify({ tenantId, identityId, recordId, transitionId, expectedVersion: 3, destination }), "utf8").toString("base64url") + ".lease";
+  const sourceKey = {
+    PK: `TENANT#${tenantId}#IDENTITY#${identityId}`,
+    SK: `RECORD#${recordId}`,
+  };
+  const manifestKey = {
+    PK: `TENANT#${tenantId}`,
+    SK: `LIFECYCLE_ARCHIVE#IDENTITY#${identityId}#RECORD#${recordId}`,
+  };
+  const leaseKey = {
+    PK: sourceKey.PK,
+    SK: `LIFECYCLE_LEASE#RECORD#${recordId}`,
+  };
+  const source: Record<string, unknown> = {
+    ...sourceKey, entityType: "IDENTITY_RECORD", tenantId, identityId, recordId,
+    version: 3, data: { displayName: "Retained until commit" },
+    storageState: "ARCHIVE_PENDING_CLEANUP",
+    archiveRef: "mis/v1/a.json", archiveDigest: "a".repeat(64),
+    archiveTransitionId: transitionId, archiveStorageClass: destination,
+  };
+  const manifest: Record<string, unknown> = {
+    ...manifestKey, entityType: "MIS_ARCHIVE_MANIFEST", tenantId, identityId, recordId,
+    recordVersion: 3, archiveRef: source.archiveRef, digest: source.archiveDigest,
+    transitionId, storageClass: destination, state: "ARCHIVE_PENDING_CLEANUP",
+  };
+  const lease = {
+    ...leaseKey, leaseId, leaseUntil: 2_000_000_000, transitionId, expectedVersion: 3,
+  };
+  let transactionCalls = 0;
+  const client = {
+    async send(command: { constructor: { name: string }; input: Record<string, unknown> }) {
+      const name = command.constructor.name;
+      if (name === "GetCommand") {
+        const key = command.input.Key as Record<string, unknown>;
+        if (key.SK === leaseKey.SK) return { Item: lease };
+        if (key.SK === sourceKey.SK) return { Item: { ...source } };
+        if (key.SK === manifestKey.SK) return { Item: { ...manifest } };
+      }
+      if (name === "TransactWriteCommand") {
+        transactionCalls += 1;
+        // Model DynamoDB committing all writes, then the client losing the response.
+        source.storageState = "ARCHIVED";
+        delete source.data;
+        manifest.state = "ARCHIVED";
+        throw new Error("simulated connection reset after committed transaction");
+      }
+      throw new Error("Unexpected DynamoDB command: " + name);
+    },
+  };
+  const archive = {
+    async readDestination() { return { digest: "a".repeat(64) }; },
+    async writeDestination() { return { destinationRef: "mis/v1/a.json" }; },
+  };
+  const repository = new DynamoDbStorageTransitionRepository(
+    client as unknown as DynamoDBDocumentClient,
+    "mis-table",
+    archive as never,
+    () => new Date("2026-12-13T00:00:00.000Z"),
+    { async verifyPendingArchivePointer() { return true; } },
+  );
+
+  await assert.rejects(
+    repository.deleteSourcePayload({ transitionId, leaseId, expectedVersion: 3 }),
+    /connection reset after committed transaction/,
+  );
+  assert.equal(source.storageState, "ARCHIVED");
+  assert.equal("data" in source, false);
+  assert.equal(manifest.state, "ARCHIVED");
+
+  // A retry resolves the committed source + manifest state instead of deleting again.
+  const recovered = await repository.deleteSourcePayload({ transitionId, leaseId, expectedVersion: 3 });
+  assert.equal(recovered, "DELETED");
+  assert.equal(transactionCalls, 1);
+  assert.equal("data" in source, false);
+});
