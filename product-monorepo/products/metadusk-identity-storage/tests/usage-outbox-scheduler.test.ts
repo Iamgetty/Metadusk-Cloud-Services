@@ -7,6 +7,7 @@ import {
   UsageOutboxScheduler,
   type UsageOutboxCheckpoint,
   type UsageOutboxCheckpointStore,
+  type UsageTenantInventoryProvider,
 } from "../src/usage-outbox-scheduler.js";
 import type { UsageOutboxRunner, UsageOutboxRunResult } from "../src/usage-outbox.js";
 
@@ -271,4 +272,49 @@ test("checkpoint store accepts lease tokens derived from maximum-length worker i
     tenantA, token, "2026-12-14T10:00:00.000Z", "2026-12-14T10:02:00.000Z",
   ), true);
   await store.releaseTenantLease(tenantA, token);
+});
+
+
+test("MCS scheduler entry point requires the dedicated authenticated invocation scope", async () => {
+  const checkpoints = new MemoryCheckpoints();
+  const runner = { async runTenant() { return emptyResult; } } as unknown as UsageOutboxRunner;
+  const scheduler = new UsageOutboxScheduler(runner, checkpoints, {
+    owner: "scheduler_owner_0005",
+    now: () => new Date("2026-12-14T10:00:00.000Z"),
+  });
+  let providerCalls = 0;
+  const provider: UsageTenantInventoryProvider = {
+    async listEligibleTenantIds() { providerCalls += 1; return [tenantA]; },
+  };
+  await assert.rejects(
+    scheduler.runOnceForMcs({ actorId: "mcs-workload-01", scopes: ["mcs.mis.usage.read"] }, provider),
+    /scheduler invocation scope is required/,
+  );
+  assert.equal(providerCalls, 0);
+});
+
+test("MCS scheduler entry point obtains tenant inventory only after scope validation", async () => {
+  const checkpoints = new MemoryCheckpoints();
+  const seen: string[] = [];
+  const runner = {
+    async runTenant(tenantId: string) { seen.push(tenantId); return emptyResult; },
+  } as unknown as UsageOutboxRunner;
+  const scheduler = new UsageOutboxScheduler(runner, checkpoints, {
+    owner: "scheduler_owner_0006",
+    now: () => new Date("2026-12-14T10:00:00.000Z"),
+  });
+  let receivedActor = "";
+  const provider: UsageTenantInventoryProvider = {
+    async listEligibleTenantIds(context) {
+      receivedActor = context.actorId;
+      return [tenantA, tenantB];
+    },
+  };
+  const results = await scheduler.runOnceForMcs(
+    { actorId: "mcs-workload-02", scopes: ["mcs.mis.usage.scheduler.invoke"] },
+    provider,
+  );
+  assert.equal(receivedActor, "mcs-workload-02");
+  assert.deepEqual(seen, [tenantA, tenantB]);
+  assert.deepEqual(results.map(result => result.status), ["PROCESSED", "PROCESSED"]);
 });
