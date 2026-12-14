@@ -23,7 +23,7 @@ test("queries only the tenant usage-event partition and paginates until it finds
       commands.push(command);
       if (!(command instanceof QueryCommand)) throw new Error("Unexpected command");
       page += 1;
-      if (page === 1) return { Items: [], LastEvaluatedKey: { PK: `TENANT#${tenantId}`, SK: "USAGE_EVENT#old" } };
+      if (page === 1) return { Items: [], ScannedCount: 1, LastEvaluatedKey: { PK: `TENANT#${tenantId}`, SK: "USAGE_EVENT#old" } };
       return { Items: [event()] };
     },
   } as unknown as DynamoDBDocumentClient;
