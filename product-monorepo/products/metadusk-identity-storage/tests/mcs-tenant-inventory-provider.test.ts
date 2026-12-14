@@ -103,7 +103,7 @@ test("provider rejects redirects, non-JSON responses, HTTP errors and oversized 
     globalThis.fetch = async () => mockResponse({}, 503);
     await assert.rejects(new HttpMcsTenantInventoryProvider(config).listEligibleTenantIds(context), /HTTP 503/);
     globalThis.fetch = async () => new Response("x".repeat(20_000), { headers: { "content-type": "application/json" } });
-    await assert.rejects(new HttpMcsTenantInventoryProvider(config).listEligibleTenantIds(context), /response limit/);
+    await assert.rejects(new HttpMcsTenantInventoryProvider(config).listEligibleTenantIds(context), /size limit/);
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -111,7 +111,7 @@ test("provider constructor rejects insecure endpoint and unsafe runtime settings
   assert.throws(() => new HttpMcsTenantInventoryProvider({ ...config, endpoint: new URL("http://mcs.internal.example/inventory") }), /HTTPS/);
   assert.throws(() => new HttpMcsTenantInventoryProvider({ ...config, bearerToken: "short" }), /credential/);
   assert.throws(() => new HttpMcsTenantInventoryProvider({ ...config, timeoutMs: 100 }), /timeout/);
-  assert.throws(() => new HttpMcsTenantInventoryProvider({ ...config, maxResponseBytes: 100 }), /size limit/);
+  assert.throws(() => new HttpMcsTenantInventoryProvider({ ...config, maxResponseBytes: 100 }), /response limit/);
 });
 
 test("provider enforces the maximum inventory freshness window", async () => {
