@@ -115,7 +115,7 @@ export class StorageRestoreService {
     if (manifest.storageClass === "S3_GLACIER_INSTANT_RETRIEVAL") {
       throw new RestoreNotRequiredError();
     }
-    if (manifest.state !== "ARCHIVED" && manifest.state !== "ARCHIVE_PENDING_CLEANUP" && manifest.state !== "AVAILABLE") {
+    if (manifest.state !== "ARCHIVED" && manifest.state !== "AVAILABLE") {
       throw new Error("Restore can only be requested for a fully archived record.");
     }
 
