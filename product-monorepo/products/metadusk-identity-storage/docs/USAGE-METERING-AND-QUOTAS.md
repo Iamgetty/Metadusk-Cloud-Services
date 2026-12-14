@@ -93,3 +93,12 @@ The round-robin pointer and `maxTenantsPerRun` bound tenant work per invocation.
 The generic HTTPS sink remains disabled until MCS approves the exact HTTPS endpoint, authentication method, secret owner/rotation process, network egress policy, payload contract, idempotency retention and operational owner. No URL, credential, secret or destination is hardcoded or provisioned here.
 
 Dead-letter replay is MCS-scope protected and transactionally audited. A read-only private route, `GET /internal/v1/tenants/{tenantId}/usage-events/dead-letters`, now lists bounded tenant-scoped dead-letter metadata under `mcs.mis.usage.deadletter.read`; it omits identity payloads, request fingerprints and raw error details. Automated alert thresholds, notification destination, named reviewer/on-call ownership, acknowledgement workflow and retention policy still require MCS approval. Do not replay automatically or treat a dead-letter count as proof that the downstream endpoint is healthy.
+
+
+### Authenticated MCS scheduler invocation boundary
+
+The production orchestration entry point is `UsageOutboxScheduler.runOnceForMcs()`. It requires an `McsOperatorContext` with the dedicated `mcs.mis.usage.scheduler.invoke` scope before it calls the injected `UsageTenantInventoryProvider`. The MCS HTTP/worker adapter must derive the operator context from a verified MCS bearer token using the separate MCS JWT verifier and `authenticateMcsBearer()`; customer JWTs are not accepted as MCS workload identity.
+
+The provider returns only eligible tenant IDs from an MCS-controlled inventory source. MIS validates tenant ID format, uniqueness and the 1–100 inventory bound before scheduling. The provider is an injected boundary; the actual MCS inventory endpoint/source, workload identity/JWKS configuration and scheduler runtime are not yet configured. The lower-level `runOnce()` is an internal scheduling primitive and must not be exposed to untrusted callers. A caller-supplied `verified: true` field is not proof of authentication.
+
+The scheduler entry-point tests verify that the inventory provider is not called without the dedicated scope and that an authorised MCS context is passed to the provider. This does not replace integration testing against the real MCS identity issuer and tenant-inventory service.
