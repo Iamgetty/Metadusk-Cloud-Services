@@ -149,3 +149,34 @@ export class HttpMcsTenantInventoryProvider implements UsageTenantInventoryProvi
     }
   }
 }
+
+
+/**
+ * Runtime parser for the MCS inventory provider. No defaults point to a real
+ * service; absent settings mean the provider is not configured.
+ */
+export function readMcsTenantInventoryConfig(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): McsTenantInventoryConfig | undefined {
+  const endpointValue = env.MIS_MCS_TENANT_INVENTORY_URL?.trim() ?? "";
+  const token = env.MIS_MCS_TENANT_INVENTORY_TOKEN ?? "";
+  const providerId = env.MIS_MCS_TENANT_INVENTORY_PROVIDER_ID?.trim() ?? "";
+  const audience = env.MIS_MCS_TENANT_INVENTORY_AUDIENCE?.trim() ?? "";
+  const supplied = [endpointValue, token, providerId, audience].filter(Boolean).length;
+  if (supplied === 0) return undefined;
+  if (supplied !== 4) {
+    throw new Error("MCS tenant inventory requires URL, token, provider ID and audience together.");
+  }
+  let endpoint: URL;
+  try { endpoint = new URL(endpointValue); } catch {
+    throw new Error("MCS tenant inventory URL must be an absolute HTTPS URL.");
+  }
+  const timeoutMs = env.MIS_MCS_TENANT_INVENTORY_TIMEOUT_MS === undefined
+    ? 5000 : Number(env.MIS_MCS_TENANT_INVENTORY_TIMEOUT_MS);
+  const maxResponseBytes = env.MIS_MCS_TENANT_INVENTORY_MAX_RESPONSE_BYTES === undefined
+    ? 16_384 : Number(env.MIS_MCS_TENANT_INVENTORY_MAX_RESPONSE_BYTES);
+  return {
+    endpoint, bearerToken: token, expectedProviderId: providerId,
+    expectedAudience: audience, timeoutMs, maxResponseBytes,
+  };
+}
