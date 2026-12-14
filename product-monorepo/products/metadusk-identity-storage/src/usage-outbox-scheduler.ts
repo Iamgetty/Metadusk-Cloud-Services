@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type {
@@ -26,7 +27,10 @@ function validateTenantId(tenantId: string): void {
   if (!/^tnt_[A-Za-z0-9_-]{16,80}$/.test(tenantId)) throw new Error("tenantId is invalid.");
 }
 function validateOwner(owner: string): void {
-  if (!/^[A-Za-z0-9_-]{12,128}$/.test(owner)) throw new Error("scheduler owner is invalid.");
+  if (!/^[A-Za-z0-9_-]{12,80}$/.test(owner)) throw new Error("scheduler owner is invalid.");
+}
+function validateLeaseToken(token: string): void {
+  if (!/^[A-Za-z0-9_-]{24,128}$/.test(token)) throw new Error("scheduler lease token is invalid.");
 }
 
 /**
@@ -132,6 +136,7 @@ export interface UsageOutboxSchedulerOptions {
   readonly owner: string;
   readonly leaseMilliseconds?: number;
   readonly maxTenantsPerRun?: number;
+  readonly createLeaseToken?: () => string;
   readonly now?: () => Date;
 }
 export interface UsageOutboxTenantScheduleResult {
@@ -149,6 +154,7 @@ export interface UsageOutboxTenantScheduleResult {
 export class UsageOutboxScheduler {
   private readonly leaseMilliseconds: number;
   private readonly maxTenantsPerRun: number;
+  private readonly createLeaseToken: () => string;
   private readonly now: () => Date;
 
   constructor(
@@ -159,6 +165,7 @@ export class UsageOutboxScheduler {
     validateOwner(options.owner);
     this.leaseMilliseconds = options.leaseMilliseconds ?? 90_000;
     this.maxTenantsPerRun = options.maxTenantsPerRun ?? 100;
+    this.createLeaseToken = options.createLeaseToken ?? (() => `${options.owner}_${randomUUID().replace(/-/g, "")}`);
     this.now = options.now ?? (() => new Date());
     if (!Number.isSafeInteger(this.maxTenantsPerRun) || this.maxTenantsPerRun < 1 || this.maxTenantsPerRun > 100) throw new Error("maxTenantsPerRun must be between 1 and 100.");
     if (!Number.isSafeInteger(this.leaseMilliseconds) || this.leaseMilliseconds < 5_000 || this.leaseMilliseconds > 15 * 60_000) {
@@ -180,24 +187,28 @@ export class UsageOutboxScheduler {
       const started = this.now();
       const leaseUntil = new Date(started.getTime() + this.leaseMilliseconds).toISOString();
       let acquired = false;
+      const leaseToken = this.createLeaseToken();
+      validateLeaseToken(leaseToken);
       try {
-        acquired = await this.checkpoints.acquireTenantLease(tenantId, this.options.owner, started.toISOString(), leaseUntil);
+        acquired = await this.checkpoints.acquireTenantLease(tenantId, leaseToken, started.toISOString(), leaseUntil);
         if (!acquired) {
           results.push({ tenantId, status: "LEASE_BUSY" });
           continue;
         }
         const checkpoint = await this.checkpoints.loadTenantCheckpoint(tenantId);
         const result = await this.runner.runTenant(tenantId, checkpoint.cursor);
-        await this.checkpoints.saveTenantCheckpoint(checkpoint, this.options.owner, this.now().toISOString(), result.nextCursor);
+        await this.checkpoints.saveTenantCheckpoint(checkpoint, leaseToken, this.now().toISOString(), result.nextCursor);
         results.push({ tenantId, status: "PROCESSED", result });
       } catch (error) {
         results.push({ tenantId, status: "FAILED", error: error instanceof Error ? error.message : "Unknown scheduler failure." });
       } finally {
         if (acquired) {
-          try { await this.checkpoints.releaseTenantLease(tenantId, this.options.owner); } catch { /* lease expires and is recoverable */ }
+          try { await this.checkpoints.releaseTenantLease(tenantId, leaseToken); } catch { /* lease expires and is recoverable */ }
         }
-        try { await this.checkpoints.saveLastTenant(tenantId); } catch { /* next run still processes the full verified inventory */ }
       }
+      // Fairness state is correctness-critical: surface a failed write instead of silently
+      // restarting every invocation at the same tenant and starving the rest.
+      await this.checkpoints.saveLastTenant(tenantId);
     }
     return results;
   }
