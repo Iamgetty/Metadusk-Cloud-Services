@@ -259,3 +259,16 @@ test("scheduler stops processing and preserves cursor when tenant lease renewal 
   assert.equal(checkpoints.checkpoints.get(tenantA)?.revision, 8);
   assert.equal(checkpoints.checkpoints.get(tenantA)?.cursor?.SK, "USAGE_EVENT#page-1");
 });
+
+
+test("checkpoint store accepts lease tokens derived from maximum-length worker identities", async () => {
+  const client = {
+    async send() { return {}; },
+  } as unknown as DynamoDBDocumentClient;
+  const store = new DynamoDbUsageOutboxCheckpointStore(client, "mis-identity-records");
+  const token = `${"w".repeat(80)}_${"a".repeat(32)}`;
+  assert.equal(await store.acquireTenantLease(
+    tenantA, token, "2026-12-14T10:00:00.000Z", "2026-12-14T10:02:00.000Z",
+  ), true);
+  await store.releaseTenantLease(tenantA, token);
+});
