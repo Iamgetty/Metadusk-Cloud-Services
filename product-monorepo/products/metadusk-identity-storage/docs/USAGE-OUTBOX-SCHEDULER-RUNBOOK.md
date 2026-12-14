@@ -44,7 +44,7 @@ Do not log identity-record contents, document payloads, access tokens, provider 
 
 ## 4. Recovery and overlap
 
-- **Overlapping invocations:** unique invocation lease tokens and conditional per-tenant leases prevent one invocation from impersonating another. A busy tenant is reported as `LEASE_BUSY`; do not bypass its lease.
+- **Overlapping invocations:** unique invocation lease tokens and conditional per-tenant leases prevent one invocation from impersonating another. A busy tenant is reported as `LEASE_BUSY`; do not bypass its lease. The fairness pointer advances after the busy attempt so later tenants are not repeatedly blocked behind it.
 - **Interrupted tenant work:** the per-tenant cursor advances only after the bounded runner page completes and the conditional checkpoint write succeeds. A failed page leaves the prior cursor available for retry.
 - **Worker crash with lease held:** do not delete the checkpoint or manually clear a lease. The lease expires; a later invocation may acquire it and resume from the last committed cursor.
 - **Lost lease during processing:** the runner must stop and must not advance the cursor. Investigate repeated lease loss as an overlap, timeout or execution-duration problem.
