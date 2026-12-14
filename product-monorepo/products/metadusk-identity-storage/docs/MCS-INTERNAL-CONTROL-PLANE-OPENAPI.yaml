@@ -203,27 +203,6 @@ paths:
         '403': { description: Approval scope required or submitter attempted self-approval }
         '404': { description: Review case not found }
         '409': { description: Review is no longer pending or version conflict }
-  /internal/v1/tenants/{tenantId}/usage-events/dead-letters:
-    parameters:
-      - $ref: '#/components/parameters/TenantId'
-    get:
-      operationId: listUsageDeadLetters
-      description: Read-only, tenant-scoped dead-letter review for MCS operators. Requires mcs.mis.usage.deadletter.read. Returns only event metadata, never identity payloads, fingerprints, credentials or raw error details. The opaque cursor is tenant-bound.
-      parameters:
-        - in: query
-          name: limit
-          required: false
-          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
-        - in: query
-          name: cursor
-          required: false
-          schema: { type: string, maxLength: 2048 }
-      responses:
-        '200': { description: Dead-letter event metadata and optional continuation cursor }
-        '400': { description: Invalid tenant, limit or continuation cursor }
-        '401': { description: Invalid MCS bearer token }
-        '403': { description: MCS usage dead-letter read scope required }
-        '503': { description: Dead-letter review service unavailable }
   /internal/v1/tenants/{tenantId}/usage:
     parameters:
       - $ref: '#/components/parameters/TenantId'
@@ -354,6 +333,27 @@ components:
         '403': { description: MCS usage scheduler invocation scope required }
         '500': { description: Scheduler invocation failed; internal details are not returned }
         '503': { description: Scheduler disabled, configuration incomplete or dependencies unavailable }
+  /internal/v1/tenants/{tenantId}/usage-events/dead-letters:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      operationId: listUsageDeadLetters
+      description: Read-only, tenant-scoped dead-letter review for MCS operators. Requires mcs.mis.usage.deadletter.read. Returns only event metadata, never identity payloads, fingerprints, credentials or raw error details. The opaque cursor is tenant-bound.
+      parameters:
+        - in: query
+          name: limit
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+        - in: query
+          name: cursor
+          required: false
+          schema: { type: string, maxLength: 2048 }
+      responses:
+        '200': { description: Dead-letter event metadata and optional continuation cursor }
+        '400': { description: Invalid tenant, limit or continuation cursor }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS usage dead-letter read scope required }
+        '503': { description: Dead-letter review service unavailable }
   /internal/v1/tenants:
     post:
       operationId: provisionTenantOutsideOrganisationReview
@@ -502,27 +502,6 @@ components:
         '403': { description: Approval scope required or submitter attempted self-approval }
         '404': { description: Review case not found }
         '409': { description: Review is no longer pending or version conflict }
-  /internal/v1/tenants/{tenantId}/usage-events/dead-letters:
-    parameters:
-      - $ref: '#/components/parameters/TenantId'
-    get:
-      operationId: listUsageDeadLetters
-      description: Read-only, tenant-scoped dead-letter review for MCS operators. Requires mcs.mis.usage.deadletter.read. Returns only event metadata, never identity payloads, fingerprints, credentials or raw error details. The opaque cursor is tenant-bound.
-      parameters:
-        - in: query
-          name: limit
-          required: false
-          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
-        - in: query
-          name: cursor
-          required: false
-          schema: { type: string, maxLength: 2048 }
-      responses:
-        '200': { description: Dead-letter event metadata and optional continuation cursor }
-        '400': { description: Invalid tenant, limit or continuation cursor }
-        '401': { description: Invalid MCS bearer token }
-        '403': { description: MCS usage dead-letter read scope required }
-        '503': { description: Dead-letter review service unavailable }
   /internal/v1/tenants/{tenantId}/usage:
     parameters:
       - $ref: '#/components/parameters/TenantId'
