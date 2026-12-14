@@ -48,7 +48,7 @@ export class DynamoDbUsageOutboxCheckpointStore implements UsageOutboxCheckpoint
   }
 
   async acquireTenantLease(tenantId: string, owner: string, now: string, leaseUntil: string): Promise<boolean> {
-    validateTenantId(tenantId); validateOwner(owner);
+    validateTenantId(tenantId); validateLeaseToken(owner);
     if (Date.parse(leaseUntil) <= Date.parse(now)) throw new Error("leaseUntil must be later than now.");
     try {
       await this.client.send(new UpdateCommand({
