@@ -29,15 +29,16 @@ test("queries only the tenant usage-event partition and paginates until it finds
   } as unknown as DynamoDBDocumentClient;
   const repository = new DynamoDbUsageOutboxRepository(client, "mis-identity-records");
   const pending = await repository.listPending(tenantId, 10);
-  assert.equal(pending.length, 1);
-  assert.equal(commands.length, 2);
+  assert.equal(pending.events.length, 0);
+  assert.equal(pending.evaluatedCount, 1);
+  assert.deepEqual(pending.nextCursor, { PK: `TENANT#${tenantId}`, SK: "USAGE_EVENT#old" });
+  assert.equal(commands.length, 1);
   const first = commands[0] as QueryCommand;
   assert.match(first.input.KeyConditionExpression ?? "", /begins_with\(SK/);
   assert.equal(first.input.ExpressionAttributeValues?.[":pk"], `TENANT#${tenantId}`);
   assert.equal(first.input.FilterExpression?.includes(":pending"), true);
   assert.equal(first.input.ExclusiveStartKey, undefined);
-  const second = commands[1] as QueryCommand;
-  assert.ok(second.input.ExclusiveStartKey);
+  assert.equal(first.input.Limit, 10);
 });
 
 test("claims pending event with a conditional lease and increments attempts", async () => {
