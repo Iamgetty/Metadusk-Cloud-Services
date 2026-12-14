@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://metadusk.example/schemas/mis-dii-metadata-operation-v1.json",
+  "title": "MIS DII metadata operation request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "tenantId",
+    "args"
+  ],
+  "properties": {
+    "tenantId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "args": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": [
+          "object",
+          "array",
+          "string",
+          "number",
+          "boolean",
+          "null"
+        ]
+      }
+    }
+  }
+}
