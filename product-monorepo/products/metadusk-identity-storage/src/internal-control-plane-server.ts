@@ -149,7 +149,11 @@ export function createMisInternalControlPlaneServer(options: {
             !Number.isSafeInteger(configured.config.maxTenantsPerRun) ||
             Number(configured.config.maxTenantsPerRun) < 1 || Number(configured.config.maxTenantsPerRun) > 100 ||
             !Number.isSafeInteger(configured.config.leaseMilliseconds) ||
-            Number(configured.config.leaseMilliseconds) < 65_000 || Number(configured.config.leaseMilliseconds) > 900_000) {
+            Number(configured.config.leaseMilliseconds) < 65_000 || Number(configured.config.leaseMilliseconds) > 900_000 ||
+            !configured.scheduler.matchesRuntimeBounds(
+              Number(configured.config.maxTenantsPerRun),
+              Number(configured.config.leaseMilliseconds),
+            )) {
           respond(response, 503, { error: "usage_scheduler_unavailable" });
           return;
         }
