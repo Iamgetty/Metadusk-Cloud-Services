@@ -136,6 +136,13 @@ test("verifies archive destination then atomically removes source payload and ma
   assert.equal(items.length, 4);
   const sourceUpdate = items.find((item) => "Update" in item && String((item.Update as Record<string, unknown>).UpdateExpression).includes("REMOVE #data"));
   assert.ok(sourceUpdate);
+  const sourceUpdateSpec = sourceUpdate.Update as Record<string, unknown>;
+  assert.match(String(sourceUpdateSpec.ConditionExpression), /archiveRef = :archiveRef/);
+  assert.match(String(sourceUpdateSpec.ConditionExpression), /archiveStorageClass = :storageClass/);
+  const manifestUpdate = items.find((item) => "Update" in item && String((item.Update as Record<string, unknown>).UpdateExpression).includes("#state = :archived"))?.Update as Record<string, unknown> | undefined;
+  assert.ok(manifestUpdate);
+  assert.match(String(manifestUpdate.ConditionExpression), /archiveRef = :archiveRef/);
+  assert.match(String(manifestUpdate.ConditionExpression), /storageClass = :storageClass/);
   assert.ok(items.some((item) => "Update" in item && String((item.Update as Record<string, unknown>).UpdateExpression).includes("archiveCleanedAt")));
 });
 
