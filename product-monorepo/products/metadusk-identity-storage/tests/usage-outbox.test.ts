@@ -73,7 +73,7 @@ test("claim returns null when another worker owns the lease", async () => {
 class MemoryOutbox implements UsageOutboxRepository {
   readonly items = new Map<string, PendingUsageEvent>();
   async listPending(_tenantId: string, limit: number) {
-    return [...this.items.values()].filter(x => x.deliveryStatus === "PENDING").slice(0, limit);
+    return { events: [...this.items.values()].filter(x => x.deliveryStatus === "PENDING").slice(0, limit), evaluatedCount: Math.min(this.items.size, limit) };
   }
   async claim(_tenantId: string, eventId: string, leaseId: string, _now: string, leaseUntil: string) {
     const current = this.items.get(eventId);
@@ -111,7 +111,7 @@ test("runner delivers and marks events delivered", async () => {
     createLeaseId: () => "lease_000000001",
   });
   const result = await runner.runTenant(tenantId);
-  assert.deepEqual(result, { discovered: 1, claimed: 1, delivered: 1, failed: 0, leaseLost: 0, deadLettered: 0 });
+  assert.deepEqual(result, { discovered: 1, claimed: 1, delivered: 1, failed: 0, leaseLost: 0, deadLettered: 0, evaluatedCount: 1 });
   assert.deepEqual(delivered, [event().eventId]);
   assert.equal(repository.items.get(event().eventId)?.deliveryStatus, "DELIVERED");
 });
@@ -154,7 +154,7 @@ test("runner processes only a bounded, verified MCS tenant inventory", async () 
   const tenantB = `tnt_${"c".repeat(32)}`;
   const seen: string[] = [];
   const repository: UsageOutboxRepository = {
-    async listPending(tenantId) { seen.push(tenantId); return []; },
+    async listPending(tenantId) { seen.push(tenantId); return { events: [], evaluatedCount: 0 }; },
     async claim() { return null; },
     async markDelivered() { return false; },
     async releaseForRetry() { return false; },
