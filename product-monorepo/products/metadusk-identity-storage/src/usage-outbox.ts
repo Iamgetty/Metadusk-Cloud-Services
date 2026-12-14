@@ -15,8 +15,18 @@ export interface PendingUsageEvent extends UsageEvent {
   readonly deliveredAt?: string;
 }
 
+export interface UsageOutboxCursor {
+  readonly PK: string;
+  readonly SK: string;
+}
+export interface UsageOutboxPage {
+  readonly events: readonly PendingUsageEvent[];
+  readonly nextCursor?: UsageOutboxCursor;
+  /** Number of items evaluated by DynamoDB, including filtered-out items. */
+  readonly evaluatedCount: number;
+}
 export interface UsageOutboxRepository {
-  listPending(tenantId: string, limit: number): Promise<PendingUsageEvent[]>;
+  listPending(tenantId: string, limit: number, cursor?: UsageOutboxCursor): Promise<UsageOutboxPage>;
   claim(tenantId: string, eventId: string, leaseId: string, now: string, leaseUntil: string): Promise<PendingUsageEvent | null>;
   markDelivered(tenantId: string, eventId: string, leaseId: string, deliveredAt: string): Promise<boolean>;
   releaseForRetry(tenantId: string, eventId: string, leaseId: string, failedAt: string, retryAt: string, deadLetter: boolean): Promise<boolean>;
@@ -38,32 +48,34 @@ export class DynamoDbUsageOutboxRepository implements UsageOutboxRepository {
     if (!tableName.trim()) throw new Error("MIS table name is required.");
   }
 
-  async listPending(tenantId: string, limit: number): Promise<PendingUsageEvent[]> {
+  async listPending(tenantId: string, limit: number, cursor?: UsageOutboxCursor): Promise<UsageOutboxPage> {
     assertTenantId(tenantId);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("limit must be between 1 and 100.");
-    const events: PendingUsageEvent[] = [];
-    let exclusiveStartKey: Record<string, unknown> | undefined;
-    do {
-      const result = await this.client.send(new QueryCommand({
-        TableName: this.tableName,
-        KeyConditionExpression: "PK = :pk AND begins_with(SK, :eventPrefix)",
-        FilterExpression: "(#deliveryStatus = :pending AND (attribute_not_exists(nextAttemptAt) OR nextAttemptAt <= :now)) OR (#deliveryStatus = :processing AND leaseUntil <= :now)",
-        ExpressionAttributeNames: { "#deliveryStatus": "deliveryStatus" },
-        ExpressionAttributeValues: {
-          ":pk": `TENANT#${tenantId}`,
-          ":eventPrefix": "USAGE_EVENT#",
-          ":pending": "PENDING",
-          ":processing": "PROCESSING",
-          ":now": new Date().toISOString(),
-        },
-        Limit: limit,
-        ScanIndexForward: true,
-        ...(exclusiveStartKey ? { ExclusiveStartKey: exclusiveStartKey } : {}),
-      }));
-      events.push(...((result.Items ?? []) as PendingUsageEvent[]));
-      exclusiveStartKey = result.LastEvaluatedKey as Record<string, unknown> | undefined;
-    } while (events.length < limit && exclusiveStartKey);
-    return events.slice(0, limit);
+    if (cursor && (cursor.PK !== `TENANT#${tenantId}` || !cursor.SK.startsWith("USAGE_EVENT#"))) {
+      throw new Error("Usage outbox cursor does not belong to the tenant event partition.");
+    }
+    const result = await this.client.send(new QueryCommand({
+      TableName: this.tableName,
+      KeyConditionExpression: "PK = :pk AND begins_with(SK, :eventPrefix)",
+      FilterExpression: "(#deliveryStatus = :pending AND (attribute_not_exists(nextAttemptAt) OR nextAttemptAt <= :now)) OR (#deliveryStatus = :processing AND leaseUntil <= :now)",
+      ExpressionAttributeNames: { "#deliveryStatus": "deliveryStatus" },
+      ExpressionAttributeValues: {
+        ":pk": `TENANT#${tenantId}`,
+        ":eventPrefix": "USAGE_EVENT#",
+        ":pending": "PENDING",
+        ":processing": "PROCESSING",
+        ":now": new Date().toISOString(),
+      },
+      Limit: limit,
+      ScanIndexForward: true,
+      ...(cursor ? { ExclusiveStartKey: cursor } : {}),
+    }));
+    const next = result.LastEvaluatedKey as UsageOutboxCursor | undefined;
+    return {
+      events: (result.Items ?? []) as PendingUsageEvent[],
+      ...(next ? { nextCursor: next } : {}),
+      evaluatedCount: result.ScannedCount ?? result.Count ?? 0,
+    };
   }
 
   async claim(tenantId: string, eventId: string, leaseId: string, now: string, leaseUntil: string): Promise<PendingUsageEvent | null> {
@@ -210,6 +222,8 @@ export interface UsageOutboxRunResult {
   readonly failed: number;
   readonly leaseLost: number;
   readonly deadLettered: number;
+  readonly evaluatedCount: number;
+  readonly nextCursor?: UsageOutboxCursor;
 }
 export interface UsageOutboxRunnerOptions {
   readonly batchSize?: number;
@@ -263,11 +277,11 @@ export class UsageOutboxRunner {
     return results;
   }
 
-  async runTenant(tenantId: string): Promise<UsageOutboxRunResult> {
+  async runTenant(tenantId: string, cursor?: UsageOutboxCursor): Promise<UsageOutboxRunResult> {
     assertTenantId(tenantId);
-    const pending = await this.repository.listPending(tenantId, this.batchSize);
+    const page = await this.repository.listPending(tenantId, this.batchSize, cursor);
     let claimed = 0, delivered = 0, failed = 0, leaseLost = 0, deadLettered = 0;
-    for (const candidate of pending) {
+    for (const candidate of page.events) {
       const started = this.now();
       const leaseId = this.createLeaseId();
       const leaseUntil = new Date(started.getTime() + this.leaseMilliseconds).toISOString();
@@ -297,6 +311,10 @@ export class UsageOutboxRunner {
         else leaseLost += 1;
       }
     }
-    return { discovered: pending.length, claimed, delivered, failed, leaseLost, deadLettered };
+    return {
+      discovered: page.events.length, claimed, delivered, failed, leaseLost, deadLettered,
+      evaluatedCount: page.evaluatedCount,
+      ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+    };
   }
 }

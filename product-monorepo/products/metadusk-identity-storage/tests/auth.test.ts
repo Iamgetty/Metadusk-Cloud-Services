@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { authenticateBearer, AuthenticationError, tenantContextFromClaims } from "../src/auth.js";
 import { exportJWK, generateKeyPair, SignJWT, type JWK, type JWTPayload } from "jose";
-import { createJwtVerifier } from "../src/auth.js";
+import { createJwtVerifier, createMcsJwtVerifier } from "../src/auth.js";
 
 test("maps trusted JWT tenant, subject and scopes into tenant context", () => {
   const context = tenantContextFromClaims({
@@ -59,6 +59,9 @@ test("cryptographically verifies RS256 JWT issuer, audience, expiry and JWKS key
     url: process.env.MIS_JWKS_URL,
     issuer: process.env.MIS_JWT_ISSUER,
     audience: process.env.MIS_JWT_AUDIENCE,
+    mcsUrl: process.env.MIS_MCS_JWKS_URL,
+    mcsIssuer: process.env.MIS_MCS_JWT_ISSUER,
+    mcsAudience: process.env.MIS_MCS_JWT_AUDIENCE,
   };
   const first = await generateKeyPair("RS256");
   const second = await generateKeyPair("RS256");
@@ -73,6 +76,9 @@ test("cryptographically verifies RS256 JWT issuer, audience, expiry and JWKS key
   process.env.MIS_JWKS_URL = jwksUrl;
   process.env.MIS_JWT_ISSUER = issuer;
   process.env.MIS_JWT_AUDIENCE = audience;
+  process.env.MIS_MCS_JWKS_URL = jwksUrl;
+  process.env.MIS_MCS_JWT_ISSUER = issuer;
+  process.env.MIS_MCS_JWT_AUDIENCE = audience;
   globalThis.fetch = async (input, init) => {
     if (String(input) !== jwksUrl) return originalFetch(input, init);
     fetchCount += 1;
@@ -89,6 +95,12 @@ test("cryptographically verifies RS256 JWT issuer, audience, expiry and JWKS key
     else process.env.MIS_JWT_ISSUER = originalEnv.issuer;
     if (originalEnv.audience === undefined) delete process.env.MIS_JWT_AUDIENCE;
     else process.env.MIS_JWT_AUDIENCE = originalEnv.audience;
+    if (originalEnv.mcsUrl === undefined) delete process.env.MIS_MCS_JWKS_URL;
+    else process.env.MIS_MCS_JWKS_URL = originalEnv.mcsUrl;
+    if (originalEnv.mcsIssuer === undefined) delete process.env.MIS_MCS_JWT_ISSUER;
+    else process.env.MIS_MCS_JWT_ISSUER = originalEnv.mcsIssuer;
+    if (originalEnv.mcsAudience === undefined) delete process.env.MIS_MCS_JWT_AUDIENCE;
+    else process.env.MIS_MCS_JWT_AUDIENCE = originalEnv.mcsAudience;
   });
 
   const verifier = createJwtVerifier({ jwksCooldownDuration: 0 });
@@ -107,6 +119,29 @@ test("cryptographically verifies RS256 JWT issuer, audience, expiry and JWKS key
 
   const claims = await verifier(await token(first, "key-one"));
   assert.equal(claims.sub, "client_app_01");
+  const noExpiryToken = await new SignJWT({
+    tenant_id: "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    scope: "mis.records.read",
+  })
+    .setProtectedHeader({ alg: "RS256", kid: "key-one" })
+    .setIssuer(issuer)
+    .setAudience(audience)
+    .setSubject("client_app_01")
+    .setIssuedAt()
+    .sign(first.privateKey);
+  await assert.rejects(verifier(noExpiryToken), /exp/);
+
+  const mcsVerifier = createMcsJwtVerifier();
+  const noExpiryMcsToken = await new SignJWT({
+    scope: "mcs.mis.tenants.manage",
+  })
+    .setProtectedHeader({ alg: "RS256", kid: "key-one" })
+    .setIssuer(issuer)
+    .setAudience(audience)
+    .setSubject("mcs_operator_01")
+    .setIssuedAt()
+    .sign(first.privateKey);
+  await assert.rejects(mcsVerifier(noExpiryMcsToken), /exp/);
   assert.equal(claims.tenant_id, "tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
 
   keys = [firstJwk, secondJwk];

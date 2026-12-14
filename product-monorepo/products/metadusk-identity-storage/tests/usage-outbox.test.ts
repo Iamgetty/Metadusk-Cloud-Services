@@ -23,21 +23,22 @@ test("queries only the tenant usage-event partition and paginates until it finds
       commands.push(command);
       if (!(command instanceof QueryCommand)) throw new Error("Unexpected command");
       page += 1;
-      if (page === 1) return { Items: [], LastEvaluatedKey: { PK: `TENANT#${tenantId}`, SK: "USAGE_EVENT#old" } };
+      if (page === 1) return { Items: [], ScannedCount: 1, LastEvaluatedKey: { PK: `TENANT#${tenantId}`, SK: "USAGE_EVENT#old" } };
       return { Items: [event()] };
     },
   } as unknown as DynamoDBDocumentClient;
   const repository = new DynamoDbUsageOutboxRepository(client, "mis-identity-records");
   const pending = await repository.listPending(tenantId, 10);
-  assert.equal(pending.length, 1);
-  assert.equal(commands.length, 2);
+  assert.equal(pending.events.length, 0);
+  assert.equal(pending.evaluatedCount, 1);
+  assert.deepEqual(pending.nextCursor, { PK: `TENANT#${tenantId}`, SK: "USAGE_EVENT#old" });
+  assert.equal(commands.length, 1);
   const first = commands[0] as QueryCommand;
   assert.match(first.input.KeyConditionExpression ?? "", /begins_with\(SK/);
   assert.equal(first.input.ExpressionAttributeValues?.[":pk"], `TENANT#${tenantId}`);
   assert.equal(first.input.FilterExpression?.includes(":pending"), true);
   assert.equal(first.input.ExclusiveStartKey, undefined);
-  const second = commands[1] as QueryCommand;
-  assert.ok(second.input.ExclusiveStartKey);
+  assert.equal(first.input.Limit, 10);
 });
 
 test("claims pending event with a conditional lease and increments attempts", async () => {
@@ -73,7 +74,7 @@ test("claim returns null when another worker owns the lease", async () => {
 class MemoryOutbox implements UsageOutboxRepository {
   readonly items = new Map<string, PendingUsageEvent>();
   async listPending(_tenantId: string, limit: number) {
-    return [...this.items.values()].filter(x => x.deliveryStatus === "PENDING").slice(0, limit);
+    return { events: [...this.items.values()].filter(x => x.deliveryStatus === "PENDING").slice(0, limit), evaluatedCount: Math.min(this.items.size, limit) };
   }
   async claim(_tenantId: string, eventId: string, leaseId: string, _now: string, leaseUntil: string) {
     const current = this.items.get(eventId);
@@ -111,7 +112,7 @@ test("runner delivers and marks events delivered", async () => {
     createLeaseId: () => "lease_000000001",
   });
   const result = await runner.runTenant(tenantId);
-  assert.deepEqual(result, { discovered: 1, claimed: 1, delivered: 1, failed: 0, leaseLost: 0, deadLettered: 0 });
+  assert.deepEqual(result, { discovered: 1, claimed: 1, delivered: 1, failed: 0, leaseLost: 0, deadLettered: 0, evaluatedCount: 1 });
   assert.deepEqual(delivered, [event().eventId]);
   assert.equal(repository.items.get(event().eventId)?.deliveryStatus, "DELIVERED");
 });
@@ -154,7 +155,7 @@ test("runner processes only a bounded, verified MCS tenant inventory", async () 
   const tenantB = `tnt_${"c".repeat(32)}`;
   const seen: string[] = [];
   const repository: UsageOutboxRepository = {
-    async listPending(tenantId) { seen.push(tenantId); return []; },
+    async listPending(tenantId) { seen.push(tenantId); return { events: [], evaluatedCount: 0 }; },
     async claim() { return null; },
     async markDelivered() { return false; },
     async releaseForRetry() { return false; },

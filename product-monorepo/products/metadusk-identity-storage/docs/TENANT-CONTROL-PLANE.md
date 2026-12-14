@@ -80,3 +80,8 @@ Approved review provisioning is available through:
 - `POST /internal/v1/organisation-reviews/{reviewCaseId}/provision` — requires `mcs.mis.tenants.manage` and the expected review version.
 
 The repository commits four DynamoDB transaction items on the existing table: the review case transition to PROVISIONED, the review audit event, the new tenant metadata in PROVISIONING, and the tenant's initial audit event. The approved region, retention, storage limit, monthly request limit and approved scopes are sourced from the approved review record; they are not re-entered at provisioning time. Tenant activation remains a separate two-person action under the existing tenant lifecycle API. A review cannot be provisioned twice.
+
+
+## Usage reporting
+
+MCS operators with `mcs.mis.usage.read` may call `GET /internal/v1/tenants/{tenantId}/usage?month=YYYY-MM` to read a strongly consistent aggregate of admitted requests, stored bytes, tenant status and configured quota headroom. The month defaults to the current UTC month. This endpoint is read-only and does not return identity records or personal data. It is separate from the suspended-tenant counter-reconciliation operation.

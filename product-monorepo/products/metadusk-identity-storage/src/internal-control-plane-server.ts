@@ -17,6 +17,7 @@ import {
 } from "./lifecycle-policy-control-plane.js";
 import type { UsageDeadLetterReplayService } from "./usage-outbox.js";
 import type { UsageReconciliationService } from "./usage-reconciliation.js";
+import { UsageReportingAuthorizationError, UsageReportingTenantNotFoundError, type UsageReportingService } from "./usage-reporting.js";
 import {
   OrganisationReviewAuthorizationError,
   OrganisationReviewConflictError,
@@ -74,7 +75,8 @@ function statusFor(error: unknown): number {
   if (error instanceof TenantConflictError || error instanceof LifecyclePolicyConflictError || error instanceof OrganisationReviewConflictError) return 409;
   if (error instanceof OrganisationReviewAuthorizationError) return 403;
   if (error instanceof OrganisationReviewNotFoundError) return 404;
-  if (error instanceof LifecyclePolicyAuthorizationError) return 403;
+  if (error instanceof LifecyclePolicyAuthorizationError || error instanceof UsageReportingAuthorizationError) return 403;
+  if (error instanceof UsageReportingTenantNotFoundError) return 404;
   if (error && typeof error === "object" && "statusCode" in error && typeof error.statusCode === "number") return error.statusCode;
   if (error instanceof Error && /scope is required|not authorized/.test(error.message)) return 403;
   if (error instanceof Error && /must |is invalid|between /.test(error.message)) return 400;
@@ -88,13 +90,13 @@ function statusFor(error: unknown): number {
  */
 async function emitAudit(options: {
   readonly audit?: (event: {
-    readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read";
+    readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read" | "tenant.usage_read";
     readonly actorId: string;
     readonly tenantId: string;
     readonly timestamp: string;
   }) => Promise<void>;
 }, event: {
-  readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read";
+  readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read" | "tenant.usage_read";
   readonly actorId: string;
   readonly tenantId: string;
   readonly timestamp: string;
@@ -117,9 +119,10 @@ export function createMisInternalControlPlaneServer(options: {
   readonly lifecyclePolicies?: DynamoDbLifecyclePolicyControlPlane;
   readonly usageDeadLetters?: UsageDeadLetterReplayService;
   readonly usageReconciliation?: UsageReconciliationService;
+  readonly usageReporting?: UsageReportingService;
   readonly organisationReviews?: OrganisationReviewService;
   readonly audit?: (event: {
-    readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read";
+    readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read" | "tenant.usage_read";
     readonly actorId: string;
     readonly tenantId: string;
     readonly timestamp: string;
@@ -245,6 +248,26 @@ export function createMisInternalControlPlaneServer(options: {
         if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
         const result = await options.usageDeadLetters.replay(context, tenantId, eventId);
         respond(response, result.replayed ? 202 : 409, result);
+        return;
+      }
+
+      const usageReportMatch = url.pathname.match(/^\/internal\/v1\/tenants\/([^/]+)\/usage$/);
+      if (request.method === "GET" && usageReportMatch) {
+        if (!options.usageReporting) {
+          respond(response, 503, { error: "usage_reporting_unavailable" });
+          return;
+        }
+        const tenantId = decodeURIComponent(usageReportMatch[1] ?? "");
+        if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
+        const month = url.searchParams.get("month") ?? new Date().toISOString().slice(0, 7);
+        const usage = await options.usageReporting.getTenantUsage(context, tenantId, month);
+        await emitAudit(options, {
+          action: "tenant.usage_read",
+          actorId: context.actorId,
+          tenantId,
+          timestamp: new Date().toISOString(),
+        });
+        respond(response, 200, { usage });
         return;
       }
 

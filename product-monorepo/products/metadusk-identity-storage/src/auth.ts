@@ -31,6 +31,7 @@ export function createJwtVerifier(options: { readonly jwksCooldownDuration?: num
       issuer,
       audience,
       algorithms: ["RS256", "ES256"],
+      requiredClaims: ["exp"],
       clockTolerance: 5,
     });
     return payload;
@@ -90,6 +91,7 @@ export function createMcsJwtVerifier(): TokenVerifier {
       issuer,
       audience,
       algorithms: ["RS256", "ES256"],
+      requiredClaims: ["exp"],
       clockTolerance: 5,
     });
     return payload;

@@ -60,3 +60,24 @@ Safety requirements:
 ## Monthly request-counter reconciliation
 
 `UsageReconciliationService` compares a tenant's monthly `successfulRequests` counter with the count of durable `USAGE_EVENT#` items for that UTC month. It uses a tenant-partition Query with pagination (never a table Scan). Both preview and apply require the tenant to be SUSPENDED and the caller to have the MCS-only `mcs.mis.usage.reconcile` scope. Apply is a conditional transaction checking the exact tenant metadata version and expected old counter before replacing only `successfulRequests`; storage-byte accounting is not changed. A repeated reconciliation is idempotent. Applied reconciliations write an immutable tenant-scoped audit item in the same transaction as the counter repair. The service is exposed only through the private MCS control-plane listener at `POST /internal/v1/tenants/{tenantId}/usage/reconcile`; it is not part of the customer API. No scheduler is configured.
+
+
+## MCS tenant usage reporting
+
+The private MCS control plane exposes `GET /internal/v1/tenants/{tenantId}/usage?month=YYYY-MM` (month defaults to the current UTC month). It requires the dedicated `mcs.mis.usage.read` scope and returns an aggregate projection using strongly consistent per-item reads (not a transactional snapshot across all three items): tenant status, admitted request count, monthly request allowance/remaining amount, stored payload bytes, and storage allowance/remaining amount. Unlimited quotas are represented as `null` limits and `null` remaining values. The response contains no identity records, record contents or personal data. Successful report reads emit a `tenant.usage_read` MCS audit-forwarding event. This is a read-only operator reporting endpoint; it does not change counters, trigger reconciliation, or create billing events. Dashboarding, alert delivery and scheduled drift detection remain separate operational work.
+
+
+## Usage drift signal contract
+
+The private MCS monthly reconciliation response includes an explicit `status` of `IN_SYNC` or `DRIFT_DETECTED`, a `driftDetected` boolean and the signed difference between durable monthly usage events and the recorded request counter. A non-zero difference is an operator-attention signal; it is not a commercial billing adjustment and does not automatically repair the counter. Preview remains read-only. Repair still requires an explicit `apply: true`, a SUSPENDED tenant, the dedicated reconciliation scope and the existing conditional transaction.
+
+Persisted monthly counters are validated as non-negative safe integers. Malformed values fail closed rather than being coerced. Event counting is paginated and rejects values outside the supported integer range.
+
+This signal is currently returned synchronously to the authenticated MCS operator. It is not yet an outbound alert: no threshold policy, scheduler, notification destination, alert acknowledgement workflow or on-call routing has been approved or configured. MCS must approve those operational controls before automated alert delivery is added. The current audit-stream forwarding adapter handles durable reconciliation audit records; a drift-preview event is not persisted or forwarded automatically.
+
+
+## Bounded usage-outbox pagination
+
+Each outbox worker invocation now evaluates at most one DynamoDB Query page per tenant, with the configured batch size as the Query `Limit`. The repository returns the filtered events, DynamoDB's evaluated-item count and an opaque tenant-partition continuation key when more event records remain. The runner surfaces that continuation key as `nextCursor`; the trusted MCS scheduler/orchestrator must persist it per tenant and supply it to the next invocation. A cursor is rejected unless its partition key and sort-key prefix belong to that tenant's usage-event partition.
+
+This bounds read work per invocation even when a tenant has a large history of already-delivered or not-yet-due events. A page may legitimately contain zero eligible events and still return a continuation cursor; the orchestrator must continue from that cursor rather than treating an empty filtered page as end-of-work. Cursor persistence, scheduler ownership, checkpoint recovery and fairness across tenants remain MCS operational integration responsibilities and must be qualified before production scheduling. No tenant discovery, table Scan, scheduler or external endpoint is introduced by this change.

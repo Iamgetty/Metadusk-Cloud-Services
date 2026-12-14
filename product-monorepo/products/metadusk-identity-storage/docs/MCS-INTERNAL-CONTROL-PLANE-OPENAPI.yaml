@@ -157,6 +157,32 @@ paths:
         '403': { description: Approval scope required or submitter attempted self-approval }
         '404': { description: Review case not found }
         '409': { description: Review is no longer pending or version conflict }
+  /internal/v1/tenants/{tenantId}/usage:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      operationId: getTenantUsageReport
+      description: Read-only aggregate tenant usage and quota projection for MCS operators. Requires mcs.mis.usage.read. Uses strongly consistent per-item reads, not an atomic cross-item snapshot. Reports admitted requests, stored bytes and remaining quota; no identity records or personal data are returned.
+      parameters:
+        - in: query
+          name: month
+          required: false
+          schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' }
+      responses:
+        '200':
+          description: Tenant usage report
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [usage]
+                properties:
+                  usage: { $ref: '#/components/schemas/TenantUsageReport' }
+        '400': { description: Invalid tenant or UTC month }
+        '401': { description: Invalid MCS bearer token }
+        '403': { description: MCS usage-read scope required }
+        '404': { description: Tenant not found }
+        '503': { description: Usage reporting service unavailable }
   /internal/v1/tenants/{tenantId}/usage/reconcile:
     parameters:
       - $ref: '#/components/parameters/TenantId'
@@ -200,6 +226,20 @@ paths:
         '503': { description: Replay service unavailable }
 components:
   schemas:
+    TenantUsageReport:
+      type: object
+      additionalProperties: false
+      required: [tenantId, tenantStatus, month, admittedRequests, monthlyRequestLimit, monthlyRequestsRemaining, storedBytes, storageLimitBytes, storageBytesRemaining]
+      properties:
+        tenantId: { type: string, pattern: '^tnt_[A-Za-z0-9_-]{16,80}$' }
+        tenantStatus: { type: string, enum: [PROVISIONING, ACTIVE, SUSPENDED, DELETION_PENDING, DELETED] }
+        month: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' }
+        admittedRequests: { type: integer, minimum: 0 }
+        monthlyRequestLimit: { type: [integer, 'null'], minimum: 1 }
+        monthlyRequestsRemaining: { type: [integer, 'null'], minimum: 0 }
+        storedBytes: { type: integer, minimum: 0 }
+        storageLimitBytes: { type: [integer, 'null'], minimum: 1 }
+        storageBytesRemaining: { type: [integer, 'null'], minimum: 0 }
     OrganisationReviewIntake:
       type: object
       additionalProperties: false

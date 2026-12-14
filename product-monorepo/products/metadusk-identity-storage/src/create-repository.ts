@@ -11,6 +11,7 @@ import { DynamoDbTenantMetadataRepository, TenantControlPlaneService } from "./t
 import { DynamoDbUsageRepository } from "./usage-metering.js";
 import { DynamoDbUsageOutboxRepository, UsageOutboxRunner, UsageDeadLetterReplayService, type UsageEventSink } from "./usage-outbox.js";
 import { DynamoDbUsageReconciliationRepository, UsageReconciliationService } from "./usage-reconciliation.js";
+import { DynamoDbUsageReportingRepository, UsageReportingService } from "./usage-reporting.js";
 import { DynamoDbLifecycleOperationLedger } from "./lifecycle-operation-ledger.js";
 import { DynamoDbRecordActivityTracker } from "./record-activity.js";
 import { DynamoDbLifecyclePolicyMetadataResolver } from "./lifecycle-policy-resolver.js";
@@ -196,6 +197,7 @@ export function createInternalControlPlaneServer() {
     lifecyclePolicies: createLifecyclePolicyControlPlane(),
     usageDeadLetters: createUsageDeadLetterReplayService(),
     usageReconciliation: createUsageReconciliationService(),
+    usageReporting: createUsageReportingService(),
     verifyMcsToken: createMcsJwtVerifier(),
   });
 }
@@ -254,4 +256,12 @@ export function createUsageReconciliationService() {
 /** Creates the MCS-only audited usage dead-letter replay service. */
 export function createUsageDeadLetterReplayService() {
   return new UsageDeadLetterReplayService(createUsageOutboxRepository());
+}
+
+
+/** Creates the MCS-only read-only tenant usage reporting service. */
+export function createUsageReportingService() {
+  return new UsageReportingService(
+    new DynamoDbUsageReportingRepository(createDocumentClient(), requiredTableName()),
+  );
 }
