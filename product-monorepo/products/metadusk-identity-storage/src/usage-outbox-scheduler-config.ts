@@ -1,8 +1,10 @@
-export interface UsageOutboxSchedulerRuntimeConfig {
-  readonly enabled: boolean;
-  readonly maxTenantsPerRun?: number;
-  readonly leaseMilliseconds?: number;
-}
+export type UsageOutboxSchedulerRuntimeConfig =
+  | { readonly enabled: false }
+  | {
+      readonly enabled: true;
+      readonly maxTenantsPerRun: number;
+      readonly leaseMilliseconds: number;
+    };
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
