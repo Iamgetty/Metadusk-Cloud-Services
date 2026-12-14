@@ -118,13 +118,13 @@ test("DynamoDB checkpoint store uses conditional tenant leases and revision-chec
   } as unknown as DynamoDBDocumentClient;
   const store = new DynamoDbUsageOutboxCheckpointStore(client, "mis-identity-records");
   assert.equal(await store.acquireTenantLease(
-    tenantA, "scheduler_owner_0004", "2026-12-14T10:00:00.000Z", "2026-12-14T10:01:00.000Z",
+    tenantA, "scheduler_owner_0004_1234567890", "2026-12-14T10:00:00.000Z", "2026-12-14T10:01:00.000Z",
   ), true);
   const checkpoint = await store.loadTenantCheckpoint(tenantA);
   assert.equal(checkpoint.revision, 3);
   assert.equal(checkpoint.cursor?.SK, "USAGE_EVENT#page-3");
   const saved = await store.saveTenantCheckpoint(
-    checkpoint, "scheduler_owner_0004", "2026-12-14T10:00:30.000Z", cursor,
+    checkpoint, "scheduler_owner_0004_1234567890", "2026-12-14T10:00:30.000Z", cursor,
   );
   assert.equal(saved.revision, 4);
   const acquire = commands[0] as UpdateCommand;
