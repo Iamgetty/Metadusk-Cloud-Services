@@ -325,11 +325,13 @@ export class UsageOutboxRunner {
     return results;
   }
 
-  async runTenant(tenantId: string, cursor?: UsageOutboxCursor): Promise<UsageOutboxRunResult> {
+  async runTenant(tenantId: string, cursor?: UsageOutboxCursor, renewLease?: () => Promise<void>): Promise<UsageOutboxRunResult> {
     assertTenantId(tenantId);
     const page = await this.repository.listPending(tenantId, this.batchSize, cursor);
+    await renewLease?.();
     let claimed = 0, delivered = 0, failed = 0, leaseLost = 0, deadLettered = 0;
     for (const candidate of page.events) {
+      await renewLease?.();
       const started = this.now();
       const leaseId = this.createLeaseId();
       const leaseUntil = new Date(started.getTime() + this.leaseMilliseconds).toISOString();
