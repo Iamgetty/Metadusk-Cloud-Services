@@ -77,6 +77,10 @@ This approval establishes architecture and accountability. It does **not** suppl
 - Process bounded work and preserve cursors on failure. Delivery remains at-least-once.
 - Do not activate scheduling until the provider and scheduler identities, cadence, concurrency and recovery ownership are approved and configured.
 
+### Runtime configuration contract
+
+`readUsageOutboxSchedulerConfig()` defaults to disabled. When enabled, it requires explicit `MIS_USAGE_SCHEDULER_MAX_TENANTS_PER_RUN` (1–100) and `MIS_USAGE_SCHEDULER_LEASE_MS` (65,000–900,000 ms); malformed, missing or out-of-range values fail closed. These settings bound one MCS invocation only. They do not select a scheduler platform, cadence, global concurrency, or create/start a scheduled job. MCS must approve those operational decisions separately. The configuration module is not an activation switch for an autonomous MIS timer.
+
 ## 5. Dead-letter monitoring and operational review
 
 ### MCS must decide
