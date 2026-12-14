@@ -128,3 +128,32 @@ test("provider enforces the maximum inventory freshness window", async () => {
     );
   } finally { globalThis.fetch = originalFetch; }
 });
+
+
+test("runtime config is disabled when no MCS inventory settings are supplied", async () => {
+  const { readMcsTenantInventoryConfig } = await import("../src/mcs-tenant-inventory-provider.js");
+  assert.equal(readMcsTenantInventoryConfig({}), undefined);
+});
+
+test("runtime config requires all provider identity and endpoint settings together", async () => {
+  const { readMcsTenantInventoryConfig } = await import("../src/mcs-tenant-inventory-provider.js");
+  assert.throws(() => readMcsTenantInventoryConfig({
+    MIS_MCS_TENANT_INVENTORY_URL: "https://mcs.example/inventory",
+  }), /requires URL, token, provider ID and audience/);
+});
+
+test("runtime config rejects insecure endpoint and malformed bounds", async () => {
+  const { readMcsTenantInventoryConfig } = await import("../src/mcs-tenant-inventory-provider.js");
+  const base = {
+    MIS_MCS_TENANT_INVENTORY_URL: "https://mcs.example/inventory",
+    MIS_MCS_TENANT_INVENTORY_TOKEN: token,
+    MIS_MCS_TENANT_INVENTORY_PROVIDER_ID: "mcs-registry",
+    MIS_MCS_TENANT_INVENTORY_AUDIENCE: "mis-scheduler",
+  };
+  assert.throws(() => readMcsTenantInventoryConfig({ ...base, MIS_MCS_TENANT_INVENTORY_URL: "http://mcs.example/inventory" }));
+  assert.throws(() => readMcsTenantInventoryConfig({ ...base, MIS_MCS_TENANT_INVENTORY_TIMEOUT_MS: "100" }));
+  assert.throws(() => readMcsTenantInventoryConfig({ ...base, MIS_MCS_TENANT_INVENTORY_MAX_RESPONSE_BYTES: "10" }));
+  const config = readMcsTenantInventoryConfig(base);
+  assert.equal(config?.timeoutMs, 5000);
+  assert.equal(config?.maxResponseBytes, 16_384);
+});
