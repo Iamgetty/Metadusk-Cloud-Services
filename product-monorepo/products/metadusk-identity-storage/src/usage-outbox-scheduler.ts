@@ -131,6 +131,7 @@ export class DynamoDbUsageOutboxCheckpointStore implements UsageOutboxCheckpoint
 export interface UsageOutboxSchedulerOptions {
   readonly owner: string;
   readonly leaseMilliseconds?: number;
+  readonly maxTenantsPerRun?: number;
   readonly now?: () => Date;
 }
 export interface UsageOutboxTenantScheduleResult {
@@ -147,6 +148,7 @@ export interface UsageOutboxTenantScheduleResult {
  */
 export class UsageOutboxScheduler {
   private readonly leaseMilliseconds: number;
+  private readonly maxTenantsPerRun: number;
   private readonly now: () => Date;
 
   constructor(
@@ -156,7 +158,9 @@ export class UsageOutboxScheduler {
   ) {
     validateOwner(options.owner);
     this.leaseMilliseconds = options.leaseMilliseconds ?? 90_000;
+    this.maxTenantsPerRun = options.maxTenantsPerRun ?? 100;
     this.now = options.now ?? (() => new Date());
+    if (!Number.isSafeInteger(this.maxTenantsPerRun) || this.maxTenantsPerRun < 1 || this.maxTenantsPerRun > 100) throw new Error("maxTenantsPerRun must be between 1 and 100.");
     if (!Number.isSafeInteger(this.leaseMilliseconds) || this.leaseMilliseconds < 5_000 || this.leaseMilliseconds > 15 * 60_000) {
       throw new Error("scheduler lease must be between 5 seconds and 15 minutes.");
     }
@@ -172,7 +176,7 @@ export class UsageOutboxScheduler {
     const lastIndex = last ? input.tenantIds.indexOf(last) : -1;
     const ordered = [...input.tenantIds.slice(lastIndex + 1), ...input.tenantIds.slice(0, lastIndex + 1)];
     const results: UsageOutboxTenantScheduleResult[] = [];
-    for (const tenantId of ordered) {
+    for (const tenantId of ordered.slice(0, this.maxTenantsPerRun)) {
       const started = this.now();
       const leaseUntil = new Date(started.getTime() + this.leaseMilliseconds).toISOString();
       let acquired = false;
