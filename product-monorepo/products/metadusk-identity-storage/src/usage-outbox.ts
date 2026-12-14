@@ -123,6 +123,41 @@ export class DynamoDbUsageOutboxRepository implements UsageOutboxRepository {
     }
   }
 
+  async listDeadLetters(tenantId: string, limit: number, cursor?: UsageOutboxCursor): Promise<{
+    readonly events: readonly Pick<PendingUsageEvent, "eventId" | "tenantId" | "operation" | "month" | "admittedAt" | "attempts" | "deliveryStatus">[];
+    readonly nextCursor?: UsageOutboxCursor;
+    readonly evaluatedCount: number;
+  }> {
+    assertTenantId(tenantId);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("limit must be between 1 and 100.");
+    if (cursor && (cursor.PK !== `TENANT#${tenantId}` || !cursor.SK.startsWith("USAGE_EVENT#"))) {
+      throw new Error("Dead-letter cursor does not belong to the tenant event partition.");
+    }
+    const result = await this.client.send(new QueryCommand({
+      TableName: this.tableName,
+      KeyConditionExpression: "PK = :pk AND begins_with(SK, :eventPrefix)",
+      FilterExpression: "#deliveryStatus = :deadLetter",
+      ExpressionAttributeNames: { "#deliveryStatus": "deliveryStatus" },
+      ExpressionAttributeValues: {
+        ":pk": `TENANT#${tenantId}`, ":eventPrefix": "USAGE_EVENT#", ":deadLetter": "DEAD_LETTER",
+      },
+      Limit: limit,
+      ScanIndexForward: true,
+      ...(cursor ? { ExclusiveStartKey: cursor } : {}),
+    }));
+    const events = ((result.Items ?? []) as PendingUsageEvent[]).map(event => ({
+      eventId: event.eventId, tenantId: event.tenantId, operation: event.operation,
+      month: event.month, admittedAt: event.admittedAt, attempts: event.attempts,
+      deliveryStatus: event.deliveryStatus,
+    }));
+    const next = result.LastEvaluatedKey as UsageOutboxCursor | undefined;
+    return {
+      events,
+      ...(next ? { nextCursor: next } : {}),
+      evaluatedCount: result.ScannedCount ?? result.Count ?? 0,
+    };
+  }
+
   async replayDeadLetter(tenantId: string, eventId: string, actorId: string): Promise<boolean> {
     assertTenantId(tenantId);
     assertEventId(eventId);
@@ -182,6 +217,18 @@ export class DynamoDbUsageOutboxRepository implements UsageOutboxRepository {
       if (error instanceof Error && error.name === "ConditionalCheckFailedException") return false;
       throw error;
     }
+  }
+}
+
+/** MCS-only read-only dead-letter review. Payloads, fingerprints and error details are never exposed. */
+export class UsageDeadLetterReviewService {
+  constructor(private readonly repository: Pick<DynamoDbUsageOutboxRepository, "listDeadLetters">) {}
+
+  async list(context: McsOperatorContext, tenantId: string, limit: number, cursor?: UsageOutboxCursor) {
+    if (!context?.actorId || !context.scopes.includes("mcs.mis.usage.deadletter.read")) {
+      throw new Error("MCS usage dead-letter read scope is required.");
+    }
+    return this.repository.listDeadLetters(tenantId, limit, cursor);
   }
 }
 
