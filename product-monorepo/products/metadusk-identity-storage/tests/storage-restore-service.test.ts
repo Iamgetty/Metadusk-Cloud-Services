@@ -193,3 +193,14 @@ test("rejects reuse of a tenant request ID for a different record or restore dur
     RestoreOperationConflictError,
   );
 });
+
+test("does not start a customer restore while archive source cleanup is still pending", async () => {
+  const h = harness({ ...manifest, state: "ARCHIVE_PENDING_CLEANUP" });
+  await assert.rejects(h.service.requestRestore(context, {
+    identityId: manifest.identityId,
+    recordId: manifest.recordId,
+    requestId: "request_pending_cleanup_01",
+    restoreDays: 3,
+  }), /fully archived/);
+  assert.equal(h.creates.length, 0);
+});
