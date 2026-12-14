@@ -15,7 +15,7 @@ import {
   LifecyclePolicyConflictError,
   type SubmitLifecyclePolicyInput,
 } from "./lifecycle-policy-control-plane.js";
-import type { UsageDeadLetterReplayService } from "./usage-outbox.js";
+import type { UsageDeadLetterReplayService, UsageDeadLetterReviewService, UsageOutboxCursor } from "./usage-outbox.js";
 import type { UsageReconciliationService } from "./usage-reconciliation.js";
 import { UsageReportingAuthorizationError, UsageReportingTenantNotFoundError, type UsageReportingService } from "./usage-reporting.js";
 import {
@@ -118,6 +118,7 @@ export function createMisInternalControlPlaneServer(options: {
   readonly verifyMcsToken: TokenVerifier;
   readonly lifecyclePolicies?: DynamoDbLifecyclePolicyControlPlane;
   readonly usageDeadLetters?: UsageDeadLetterReplayService;
+  readonly usageDeadLetterReview?: UsageDeadLetterReviewService;
   readonly usageReconciliation?: UsageReconciliationService;
   readonly usageReporting?: UsageReportingService;
   readonly organisationReviews?: OrganisationReviewService;
@@ -248,6 +249,41 @@ export function createMisInternalControlPlaneServer(options: {
         if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
         const result = await options.usageDeadLetters.replay(context, tenantId, eventId);
         respond(response, result.replayed ? 202 : 409, result);
+        return;
+      }
+
+      const usageDeadLetterListMatch = url.pathname.match(/^\\/internal\\/v1\\/tenants\\/([^/]+)\\/usage-events\\/dead-letters$/);
+      if (request.method === "GET" && usageDeadLetterListMatch) {
+        if (!options.usageDeadLetterReview) {
+          respond(response, 503, { error: "usage_dead_letter_review_unavailable" });
+          return;
+        }
+        const tenantId = decodeURIComponent(usageDeadLetterListMatch[1] ?? "");
+        if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
+        const rawLimit = url.searchParams.get("limit") ?? "25";
+        const limit = Number(rawLimit);
+        if (!/^\\d+$/.test(rawLimit) || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+          throw Object.assign(new Error("limit must be an integer between 1 and 100."), { statusCode: 400 });
+        }
+        let cursor: UsageOutboxCursor | undefined;
+        const encodedCursor = url.searchParams.get("cursor");
+        if (encodedCursor) {
+          try {
+            const parsed = JSON.parse(Buffer.from(encodedCursor, "base64url").toString("utf8")) as Record<string, unknown>;
+            if (Object.keys(parsed).some(key => key !== "PK" && key !== "SK") ||
+                typeof parsed.PK !== "string" || typeof parsed.SK !== "string") throw new Error("invalid cursor");
+            cursor = { PK: parsed.PK, SK: parsed.SK };
+          } catch {
+            throw Object.assign(new Error("cursor must be a valid opaque continuation token."), { statusCode: 400 });
+          }
+        }
+        const result = await options.usageDeadLetterReview.list(context, tenantId, limit, cursor);
+        respond(response, 200, {
+          ...result,
+          nextCursor: result.nextCursor
+            ? Buffer.from(JSON.stringify(result.nextCursor), "utf8").toString("base64url")
+            : undefined,
+        });
         return;
       }
 
