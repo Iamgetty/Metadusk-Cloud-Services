@@ -22,6 +22,7 @@ class MemoryCheckpoints implements UsageOutboxCheckpointStore {
   readonly released: string[] = [];
   last?: string;
   async acquireTenantLease(tenantId: string, owner: string) { this.acquired.push(tenantId); this.leaseTokens.push(owner); return true; }
+  async renewTenantLease() { return true; }
   async loadTenantCheckpoint(tenantId: string) { return this.checkpoints.get(tenantId) ?? { tenantId, revision: 0 }; }
   async saveTenantCheckpoint(checkpoint: UsageOutboxCheckpoint, _owner: string, _now: string, nextCursor?: typeof cursor) {
     const next = { tenantId: checkpoint.tenantId, revision: checkpoint.revision + 1, ...(nextCursor ? { cursor: nextCursor } : {}) };
@@ -190,4 +191,46 @@ test("scheduler surfaces failure to persist fairness state", async () => {
     scheduler.runOnce({ verified: true, tenantIds: [tenantA] }),
     /fairness checkpoint unavailable/,
   );
+});
+
+
+test("scheduler renews tenant lease while the runner processes a page", async () => {
+  const checkpoints = new MemoryCheckpoints();
+  let renewals = 0;
+  const runner = {
+    async runTenant(_tenantId: string, _cursor?: unknown, renew?: () => Promise<void>) {
+      await renew?.();
+      await renew?.();
+      return emptyResult;
+    },
+  } as unknown as UsageOutboxRunner;
+  const original = checkpoints.renewTenantLease.bind(checkpoints);
+  checkpoints.renewTenantLease = async (...args) => {
+    renewals += 1;
+    return original(...args);
+  };
+  const scheduler = new UsageOutboxScheduler(runner, checkpoints, {
+    owner: "scheduler_worker_0007",
+    now: () => new Date("2026-12-14T10:00:00.000Z"),
+  });
+  await scheduler.runOnce({ verified: true, tenantIds: [tenantA] });
+  assert.equal(renewals, 2);
+});
+
+test("DynamoDB checkpoint store renews only an active lease owned by the invocation token", async () => {
+  const commands: unknown[] = [];
+  const client = {
+    async send(command: unknown) {
+      commands.push(command);
+      return {};
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const store = new DynamoDbUsageOutboxCheckpointStore(client, "mis-identity-records");
+  assert.equal(await store.renewTenantLease(
+    tenantA, "scheduler_worker_0008_12345678901234567890",
+    "2026-12-14T10:00:30.000Z", "2026-12-14T10:02:00.000Z",
+  ), true);
+  const renew = commands[0] as UpdateCommand;
+  assert.match(renew.input.ConditionExpression ?? "", /leaseOwner = :owner/);
+  assert.match(renew.input.ConditionExpression ?? "", /leaseUntil > :now/);
 });
