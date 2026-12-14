@@ -17,17 +17,18 @@ const cursor = { PK: `TENANT#${tenantA}`, SK: "USAGE_EVENT#page-1" };
 class MemoryCheckpoints implements UsageOutboxCheckpointStore {
   readonly checkpoints = new Map<string, UsageOutboxCheckpoint>();
   readonly acquired: string[] = [];
+  readonly leaseTokens: string[] = [];
   readonly savedOrder: string[] = [];
   readonly released: string[] = [];
   last?: string;
-  async acquireTenantLease(tenantId: string) { this.acquired.push(tenantId); return true; }
+  async acquireTenantLease(tenantId: string, owner: string) { this.acquired.push(tenantId); this.leaseTokens.push(owner); return true; }
   async loadTenantCheckpoint(tenantId: string) { return this.checkpoints.get(tenantId) ?? { tenantId, revision: 0 }; }
   async saveTenantCheckpoint(checkpoint: UsageOutboxCheckpoint, _owner: string, _now: string, nextCursor?: typeof cursor) {
     const next = { tenantId: checkpoint.tenantId, revision: checkpoint.revision + 1, ...(nextCursor ? { cursor: nextCursor } : {}) };
     this.checkpoints.set(checkpoint.tenantId, next);
     return next;
   }
-  async releaseTenantLease(tenantId: string) { this.released.push(tenantId); }
+  async releaseTenantLease(tenantId: string, owner: string) { this.released.push(`${tenantId}:${owner}`); }
   async loadLastTenant() { return this.last; }
   async saveLastTenant(tenantId: string) { this.last = tenantId; this.savedOrder.push(tenantId); }
 }
@@ -148,4 +149,45 @@ test("DynamoDB checkpoint store rejects corrupt persisted cursor ownership", asy
   } as unknown as DynamoDBDocumentClient;
   const store = new DynamoDbUsageOutboxCheckpointStore(client, "mis-identity-records");
   await assert.rejects(store.loadTenantCheckpoint(tenantA), /not tenant-bound/);
+});
+
+
+test("concurrent invocations from one scheduler identity use distinct lease tokens", async () => {
+  const checkpoints = new MemoryCheckpoints();
+  const issued: string[] = [];
+  let counter = 0;
+  const runner = {
+    async runTenant() { return emptyResult; },
+  } as unknown as UsageOutboxRunner;
+  const scheduler = new UsageOutboxScheduler(runner, checkpoints, {
+    owner: "scheduler_worker_0005",
+    createLeaseToken: () => {
+      counter += 1;
+      const token = `scheduler_worker_0005_${String(counter).padStart(24, "0")}`;
+      issued.push(token);
+      return token;
+    },
+    now: () => new Date("2026-12-14T10:00:00.000Z"),
+  });
+  const inventory = { verified: true as const, tenantIds: [tenantA] };
+  await Promise.all([scheduler.runOnce(inventory), scheduler.runOnce(inventory)]);
+  assert.equal(new Set(issued).size, 2);
+  assert.deepEqual(checkpoints.leaseTokens, issued);
+  assert.equal(checkpoints.released.length, 2);
+});
+
+test("scheduler surfaces failure to persist fairness state", async () => {
+  const checkpoints = new MemoryCheckpoints();
+  checkpoints.saveLastTenant = async () => { throw new Error("fairness checkpoint unavailable"); };
+  const runner = {
+    async runTenant() { return emptyResult; },
+  } as unknown as UsageOutboxRunner;
+  const scheduler = new UsageOutboxScheduler(runner, checkpoints, {
+    owner: "scheduler_worker_0006",
+    now: () => new Date("2026-12-14T10:00:00.000Z"),
+  });
+  await assert.rejects(
+    scheduler.runOnce({ verified: true, tenantIds: [tenantA] }),
+    /fairness checkpoint unavailable/,
+  );
 });
