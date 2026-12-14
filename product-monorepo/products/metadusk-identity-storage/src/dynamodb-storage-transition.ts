@@ -385,10 +385,26 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
     } catch (error) {
       if (error instanceof Error && error.name === "TransactionCanceledException") {
         const latest = await this.client.send(new GetCommand({ TableName: this.tableName, Key: key, ConsistentRead: true }));
-        if (latest.Item?.storageState === "ARCHIVED" &&
-            latest.Item.version === input.expectedVersion &&
-            latest.Item.archiveTransitionId === input.transitionId &&
-            latest.Item.archiveDigest === source.archiveDigest) return "DELETED";
+        const latestManifest = await this.client.send(new GetCommand({
+          TableName: this.tableName,
+          Key: manifestKey(tenantId, identityId, recordId),
+          ConsistentRead: true,
+        }));
+        const committedSource = latest.Item;
+        const committedManifest = latestManifest.Item;
+        if (committedSource?.storageState === "ARCHIVED" &&
+            committedSource.version === input.expectedVersion &&
+            committedSource.archiveTransitionId === input.transitionId &&
+            committedSource.archiveDigest === source.archiveDigest &&
+            committedSource.archiveRef === source.archiveRef &&
+            committedSource.archiveStorageClass === destination &&
+            committedManifest?.entityType === "MIS_ARCHIVE_MANIFEST" &&
+            committedManifest.state === "ARCHIVED" &&
+            committedManifest.transitionId === input.transitionId &&
+            committedManifest.recordVersion === input.expectedVersion &&
+            committedManifest.digest === source.archiveDigest &&
+            committedManifest.archiveRef === source.archiveRef &&
+            committedManifest.storageClass === destination) return "DELETED";
       }
       throw error;
     }
