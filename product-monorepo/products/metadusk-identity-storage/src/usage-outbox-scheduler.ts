@@ -245,22 +245,22 @@ export class UsageOutboxScheduler {
         acquired = await this.checkpoints.acquireTenantLease(tenantId, leaseToken, started.toISOString(), leaseUntil);
         if (!acquired) {
           results.push({ tenantId, status: "LEASE_BUSY" });
-          continue;
+        } else {
+          const checkpoint = await this.checkpoints.loadTenantCheckpoint(tenantId);
+          const renewLease = async () => {
+            const heartbeatAt = this.now();
+            const renewed = await this.checkpoints.renewTenantLease(
+              tenantId,
+              leaseToken,
+              heartbeatAt.toISOString(),
+              new Date(heartbeatAt.getTime() + this.leaseMilliseconds).toISOString(),
+            );
+            if (!renewed) throw new Error("Usage outbox scheduler tenant lease was lost.");
+          };
+          const result = await this.runner.runTenant(tenantId, checkpoint.cursor, renewLease);
+          await this.checkpoints.saveTenantCheckpoint(checkpoint, leaseToken, this.now().toISOString(), result.nextCursor);
+          results.push({ tenantId, status: "PROCESSED", result });
         }
-        const checkpoint = await this.checkpoints.loadTenantCheckpoint(tenantId);
-        const renewLease = async () => {
-          const heartbeatAt = this.now();
-          const renewed = await this.checkpoints.renewTenantLease(
-            tenantId,
-            leaseToken,
-            heartbeatAt.toISOString(),
-            new Date(heartbeatAt.getTime() + this.leaseMilliseconds).toISOString(),
-          );
-          if (!renewed) throw new Error("Usage outbox scheduler tenant lease was lost.");
-        };
-        const result = await this.runner.runTenant(tenantId, checkpoint.cursor, renewLease);
-        await this.checkpoints.saveTenantCheckpoint(checkpoint, leaseToken, this.now().toISOString(), result.nextCursor);
-        results.push({ tenantId, status: "PROCESSED", result });
       } catch (error) {
         results.push({ tenantId, status: "FAILED", error: error instanceof Error ? error.message : "Unknown scheduler failure." });
       } finally {
@@ -268,8 +268,8 @@ export class UsageOutboxScheduler {
           try { await this.checkpoints.releaseTenantLease(tenantId, leaseToken); } catch { /* lease expires and is recoverable */ }
         }
       }
-      // Fairness state is correctness-critical: surface a failed write instead of silently
-      // restarting every invocation at the same tenant and starving the rest.
+      // Advance fairness after every attempted tenant, including LEASE_BUSY.
+      // Surface a failed write rather than silently starving later tenants.
       await this.checkpoints.saveLastTenant(tenantId);
     }
     return results;
