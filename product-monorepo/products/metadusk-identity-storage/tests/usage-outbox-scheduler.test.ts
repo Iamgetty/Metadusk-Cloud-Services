@@ -130,12 +130,18 @@ test("checkpoint persistence failure after successful delivery preserves the old
   const checkpoints = new MemoryCheckpoints();
   const previousCursor = { PK: `TENANT#${tenantA}`, SK: "USAGE_EVENT#previous-page" };
   checkpoints.checkpoints.set(tenantA, { tenantId: tenantA, revision: 12, cursor: previousCursor });
-  checkpoints.saveTenantCheckpoint = async () => {
-    throw new Error("simulated checkpoint write interruption");
+  const save = checkpoints.saveTenantCheckpoint.bind(checkpoints);
+  let checkpointWrites = 0;
+  checkpoints.saveTenantCheckpoint = async (...args) => {
+    checkpointWrites += 1;
+    if (checkpointWrites === 1) throw new Error("simulated checkpoint write interruption");
+    return save(...args);
   };
+  const seenCursors: Array<string | undefined> = [];
   let delivered = 0;
   const runner = {
-    async runTenant() {
+    async runTenant(_tenantId: string, savedCursor?: { SK: string }) {
+      seenCursors.push(savedCursor?.SK);
       delivered += 1;
       return { ...emptyResult, claimed: 1, delivered: 1, nextCursor: cursor };
     },
@@ -145,14 +151,18 @@ test("checkpoint persistence failure after successful delivery preserves the old
     now: () => new Date("2026-12-14T10:00:00.000Z"),
   });
 
-  const results = await scheduler.runOnce({ verified: true, tenantIds: [tenantA] });
-
-  assert.equal(delivered, 1);
-  assert.equal(results[0]?.status, "FAILED");
-  assert.match(results[0]?.error ?? "", /simulated checkpoint write interruption/);
+  const interrupted = await scheduler.runOnce({ verified: true, tenantIds: [tenantA] });
+  assert.equal(interrupted[0]?.status, "FAILED");
+  assert.match(interrupted[0]?.error ?? "", /simulated checkpoint write interruption/);
   assert.equal(checkpoints.checkpoints.get(tenantA)?.revision, 12);
   assert.equal(checkpoints.checkpoints.get(tenantA)?.cursor?.SK, "USAGE_EVENT#previous-page");
-  assert.deepEqual(checkpoints.released.map(value => value.split(":")[0]), [tenantA]);
+
+  const recovered = await scheduler.runOnce({ verified: true, tenantIds: [tenantA] });
+  assert.equal(recovered[0]?.status, "PROCESSED");
+  assert.deepEqual(seenCursors, ["USAGE_EVENT#previous-page", "USAGE_EVENT#previous-page"]);
+  assert.equal(delivered, 2);
+  assert.equal(checkpoints.checkpoints.get(tenantA)?.revision, 13);
+  assert.equal(checkpoints.checkpoints.get(tenantA)?.cursor?.SK, "USAGE_EVENT#page-1");
 });
 
 test("DynamoDB checkpoint store uses conditional tenant leases and revision-checked cursor writes", async () => {
