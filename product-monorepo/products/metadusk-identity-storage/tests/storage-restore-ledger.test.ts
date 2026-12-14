@@ -240,3 +240,27 @@ test("wrong lease cannot mark a restore available", async () => {
     RestoreOperationConflictError,
   );
 });
+
+test("restore expiry is not applied before the availability deadline and applies at the exact deadline", async () => {
+  const fake = fakeClient();
+  const ledger = new DynamoDbStorageRestoreLedger(fake.client, "mis-table", fake.now);
+  await ledger.create(input);
+  await ledger.claim({
+    tenantId: input.tenantId, restoreId: input.restoreId,
+    leaseId: "restore_worker_boundary", leaseSeconds: 60,
+  });
+  const available = await ledger.markAvailable({
+    tenantId: input.tenantId, restoreId: input.restoreId,
+    leaseId: "restore_worker_boundary", availableDays: 2,
+  });
+  const deadline = Number(available.availableUntil);
+  fake.setNow(new Date((deadline - 1) * 1000).toISOString());
+  assert.equal(await ledger.expireAvailable({ tenantId: input.tenantId, restoreId: input.restoreId }), false);
+  assert.equal(fake.getItem()?.status, "AVAILABLE");
+  assert.equal(fake.getItem()?.availableUntil, deadline);
+
+  fake.setNow(new Date(deadline * 1000).toISOString());
+  assert.equal(await ledger.expireAvailable({ tenantId: input.tenantId, restoreId: input.restoreId }), true);
+  assert.equal(fake.getItem()?.status, "EXPIRED");
+  assert.equal(fake.getItem()?.availableUntil, undefined);
+});
