@@ -401,7 +401,7 @@ test("MCS usage scheduler route requires its scope and enabled runtime configura
   assert.deepEqual(body.summary, { attempted: 2, processed: 1, leaseBusy: 1, failed: 0 });
   assert.deepEqual(body.results.map((item) => item.status), ["PROCESSED", "LEASE_BUSY"]);
   assert.equal(invocations.length, 1);
-  assert.equal((invocations[0] as { context: { actorId: string } }).context.actorId, "mcs_usage_scheduler");
+  assert.equal((invocations[0] as unknown as { context: { actorId: string } }).context.actorId, "mcs_usage_scheduler");
 });
 
 test("MCS usage scheduler route sanitizes provider and worker failures", async (t) => {
