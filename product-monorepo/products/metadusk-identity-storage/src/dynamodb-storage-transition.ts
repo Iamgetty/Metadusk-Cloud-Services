@@ -57,7 +57,7 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
     private readonly tableName: string,
     private readonly archive: Pick<S3GlacierArchiveObjectStore, "writeDestination" | "readDestination">,
     private readonly now: () => Date = () => new Date(),
-    private readonly archiveReads?: Pick<DynamoDbArchivedRecordRepository, "readRecord" | "rehydrate">,
+    private readonly archiveReads?: Pick<DynamoDbArchivedRecordRepository, "verifyPendingArchivePointer">,
   ) {
     if (!tableName.trim()) throw new Error("MIS table name is required.");
   }
@@ -302,6 +302,24 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
     if (source.storageState !== "ARCHIVE_PENDING_CLEANUP" || !source.data ||
         manifest.state !== "ARCHIVE_PENDING_CLEANUP") {
       throw new Error("TRANSITION_SOURCE_NOT_PENDING_CLEANUP");
+    }
+
+    // Resolve the pending source pointer through the same manifest repository
+    // used by customer archive reads. This is metadata-only: it must not issue
+    // an S3 GetObject or trigger a paid/async Glacier restore.
+    const pointerVerified = await this.archiveReads.verifyPendingArchivePointer({
+      tenantId,
+      identityId,
+      recordId,
+      version: source.version,
+      storageState: source.storageState,
+      archiveRef: source.archiveRef,
+      archiveDigest: source.archiveDigest,
+      archiveTransitionId: source.archiveTransitionId,
+      archiveStorageClass: source.archiveStorageClass,
+    });
+    if (!pointerVerified) {
+      throw new Error("ARCHIVE_READ_PATH_PREFLIGHT_FAILED");
     }
 
     const now = this.now();
