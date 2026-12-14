@@ -24,7 +24,6 @@ Keep `MIS_USAGE_SCHEDULER_ENABLED=false` until MCS approves activation. When ena
 
 1. MCS sends `POST /internal/v1/usage-outbox/scheduler/run` with an empty JSON object to the separate private control-plane listener, using its approved workload identity.
 2. The listener validates the token and constructs the trusted `McsOperatorContext`; the route requires `mcs.mis.usage.scheduler.invoke` and rejects disabled or mismatched runtime bounds.
-3. MIS requires `mcs.mis.usage.scheduler.invoke` before calling the injected inventory provider.
 3. The provider returns a bounded, fresh, unique eligible-tenant snapshot under the agreed contract.
 4. MIS processes at most the configured tenant count, one bounded outbox page per tenant.
 5. The response contains aggregate counts and tenant IDs/statuses, not internal error text or usage-event payloads.
