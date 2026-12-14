@@ -81,8 +81,8 @@ test("scheduler rotates tenant order between invocations for fair scheduling", a
 test("scheduler advances fairness when a tenant lease is busy", async () => {
   const checkpoints = new MemoryCheckpoints();
   const acquire = checkpoints.acquireTenantLease.bind(checkpoints);
-  checkpoints.acquireTenantLease = async (tenantId, owner, now, leaseUntil) =>
-    tenantId === tenantA ? false : acquire(tenantId, owner, now, leaseUntil);
+  checkpoints.acquireTenantLease = async (tenantId, owner) =>
+    tenantId === tenantA ? false : acquire(tenantId, owner);
   const seen: string[] = [];
   const runner = {
     async runTenant(tenantId: string) { seen.push(tenantId); return emptyResult; },
