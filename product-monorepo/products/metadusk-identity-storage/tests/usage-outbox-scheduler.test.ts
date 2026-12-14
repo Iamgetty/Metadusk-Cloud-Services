@@ -126,6 +126,35 @@ test("one tenant failure does not prevent other tenants from running and cursor 
 });
 
 
+test("checkpoint persistence failure after successful delivery preserves the old cursor for at-least-once recovery", async () => {
+  const checkpoints = new MemoryCheckpoints();
+  const previousCursor = { PK: `TENANT#${tenantA}`, SK: "USAGE_EVENT#previous-page" };
+  checkpoints.checkpoints.set(tenantA, { tenantId: tenantA, revision: 12, cursor: previousCursor });
+  checkpoints.saveTenantCheckpoint = async () => {
+    throw new Error("simulated checkpoint write interruption");
+  };
+  let delivered = 0;
+  const runner = {
+    async runTenant() {
+      delivered += 1;
+      return { ...emptyResult, claimed: 1, delivered: 1, nextCursor: cursor };
+    },
+  } as unknown as UsageOutboxRunner;
+  const scheduler = new UsageOutboxScheduler(runner, checkpoints, {
+    owner: "scheduler_worker_recovery_01",
+    now: () => new Date("2026-12-14T10:00:00.000Z"),
+  });
+
+  const results = await scheduler.runOnce({ verified: true, tenantIds: [tenantA] });
+
+  assert.equal(delivered, 1);
+  assert.equal(results[0]?.status, "FAILED");
+  assert.match(results[0]?.error ?? "", /simulated checkpoint write interruption/);
+  assert.equal(checkpoints.checkpoints.get(tenantA)?.revision, 12);
+  assert.equal(checkpoints.checkpoints.get(tenantA)?.cursor?.SK, "USAGE_EVENT#previous-page");
+  assert.deepEqual(checkpoints.released.map(value => value.split(":")[0]), [tenantA]);
+});
+
 test("DynamoDB checkpoint store uses conditional tenant leases and revision-checked cursor writes", async () => {
   const commands: unknown[] = [];
   const client = {
