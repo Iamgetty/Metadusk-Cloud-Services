@@ -78,6 +78,30 @@ test("scheduler rotates tenant order between invocations for fair scheduling", a
   assert.deepEqual(seen, [tenantB]);
 });
 
+test("scheduler advances fairness when a tenant lease is busy", async () => {
+  const checkpoints = new MemoryCheckpoints();
+  const acquire = checkpoints.acquireTenantLease.bind(checkpoints);
+  checkpoints.acquireTenantLease = async (tenantId, owner, now, leaseUntil) =>
+    tenantId === tenantA ? false : acquire(tenantId, owner, now, leaseUntil);
+  const seen: string[] = [];
+  const runner = {
+    async runTenant(tenantId: string) { seen.push(tenantId); return emptyResult; },
+  } as unknown as UsageOutboxRunner;
+  const scheduler = new UsageOutboxScheduler(runner, checkpoints, {
+    owner: "scheduler_worker_busy_01",
+    maxTenantsPerRun: 1,
+    now: () => new Date("2026-12-14T10:00:00.000Z"),
+  });
+  const inventory = { verified: true as const, tenantIds: [tenantA, tenantB] };
+  const first = await scheduler.runOnce(inventory);
+  assert.equal(first[0]?.status, "LEASE_BUSY");
+  assert.equal(checkpoints.last, tenantA);
+  const second = await scheduler.runOnce(inventory);
+  assert.equal(second[0]?.tenantId, tenantB);
+  assert.equal(second[0]?.status, "PROCESSED");
+  assert.deepEqual(seen, [tenantB]);
+});
+
 test("one tenant failure does not prevent other tenants from running and cursor stays unchanged", async () => {
   const checkpoints = new MemoryCheckpoints();
   checkpoints.checkpoints.set(tenantA, { tenantId: tenantA, revision: 4, cursor });
