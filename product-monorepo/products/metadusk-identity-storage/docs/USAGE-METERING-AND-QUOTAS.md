@@ -74,3 +74,10 @@ The private MCS monthly reconciliation response includes an explicit `status` of
 Persisted monthly counters are validated as non-negative safe integers. Malformed values fail closed rather than being coerced. Event counting is paginated and rejects values outside the supported integer range.
 
 This signal is currently returned synchronously to the authenticated MCS operator. It is not yet an outbound alert: no threshold policy, scheduler, notification destination, alert acknowledgement workflow or on-call routing has been approved or configured. MCS must approve those operational controls before automated alert delivery is added. The current audit-stream forwarding adapter handles durable reconciliation audit records; a drift-preview event is not persisted or forwarded automatically.
+
+
+## Bounded usage-outbox pagination
+
+Each outbox worker invocation now evaluates at most one DynamoDB Query page per tenant, with the configured batch size as the Query `Limit`. The repository returns the filtered events, DynamoDB's evaluated-item count and an opaque tenant-partition continuation key when more event records remain. The runner surfaces that continuation key as `nextCursor`; the trusted MCS scheduler/orchestrator must persist it per tenant and supply it to the next invocation. A cursor is rejected unless its partition key and sort-key prefix belong to that tenant's usage-event partition.
+
+This bounds read work per invocation even when a tenant has a large history of already-delivered or not-yet-due events. A page may legitimately contain zero eligible events and still return a continuation cursor; the orchestrator must continue from that cursor rather than treating an empty filtered page as end-of-work. Cursor persistence, scheduler ownership, checkpoint recovery and fairness across tenants remain MCS operational integration responsibilities and must be qualified before production scheduling. No tenant discovery, table Scan, scheduler or external endpoint is introduced by this change.
