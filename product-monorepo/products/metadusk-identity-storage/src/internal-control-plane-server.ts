@@ -145,7 +145,11 @@ export function createMisInternalControlPlaneServer(options: {
           throw Object.assign(new Error("MCS usage scheduler invocation scope is required."), { statusCode: 403 });
         }
         const configured = options.usageOutboxScheduler;
-        if (!configured || configured.config.enabled !== true) {
+        if (!configured || configured.config.enabled !== true ||
+            !Number.isSafeInteger(configured.config.maxTenantsPerRun) ||
+            Number(configured.config.maxTenantsPerRun) < 1 || Number(configured.config.maxTenantsPerRun) > 100 ||
+            !Number.isSafeInteger(configured.config.leaseMilliseconds) ||
+            Number(configured.config.leaseMilliseconds) < 65_000 || Number(configured.config.leaseMilliseconds) > 900_000) {
           respond(response, 503, { error: "usage_scheduler_unavailable" });
           return;
         }
