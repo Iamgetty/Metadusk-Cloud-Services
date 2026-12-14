@@ -110,3 +110,33 @@ test("cold read rejects manifest and pointer ownership or digest mismatch", asyn
   );
   await assert.rejects(repository.readRecord(pointer), /changed during read or rehydration/);
 });
+
+test("pending archive pointer preflight resolves the exact manifest without reading Glacier", async () => {
+  let archiveReads = 0;
+  const pendingPointer = {
+    ...pointer,
+    storageState: "ARCHIVE_PENDING_CLEANUP",
+  };
+  const repository = new DynamoDbArchivedRecordRepository(
+    {} as DynamoDBDocumentClient,
+    "mis-table",
+    { async get() { return manifest({ state: "ARCHIVE_PENDING_CLEANUP" }); } },
+    { async readArchiveRecord() { archiveReads += 1; return record; } } as never,
+  );
+  assert.equal(await repository.verifyPendingArchivePointer(pendingPointer), true);
+  assert.equal(archiveReads, 0);
+});
+
+test("pending archive pointer preflight rejects mismatched manifest metadata", async () => {
+  const pendingPointer = {
+    ...pointer,
+    storageState: "ARCHIVE_PENDING_CLEANUP",
+  };
+  const repository = new DynamoDbArchivedRecordRepository(
+    {} as DynamoDBDocumentClient,
+    "mis-table",
+    { async get() { return manifest({ state: "ARCHIVE_PENDING_CLEANUP", archiveRef: "mis/v1/wrong.json" }); } },
+    { async readArchiveRecord() { throw new Error("must not read archive payload"); } } as never,
+  );
+  assert.equal(await repository.verifyPendingArchivePointer(pendingPointer), false);
+});
