@@ -101,12 +101,24 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
       firstCheckpoint, workerB, "2026-12-13T01:04:30.000Z",
       { PK: `TENANT#${checkpointTenant}`, SK: "USAGE_EVENT#stale-page" },
     ),
-    /ConditionalCheckFailedException|TransactionCanceledException/,
+    (error: unknown) => error instanceof Error &&
+      (error.name === "ConditionalCheckFailedException" || error.name === "TransactionCanceledException"),
     "stale checkpoint revisions cannot overwrite a newer cursor",
   );
   assert.equal(await checkpointStore.acquireTenantLease(
     checkpointTenant, workerA, "2026-12-13T01:07:00.000Z", "2026-12-13T01:09:00.000Z",
   ), false, "the current worker's lease remains exclusive");
+  const interruptedTenant = `tnt_${"e".repeat(32)}`;
+  assert.equal(await checkpointStore.acquireTenantLease(
+    interruptedTenant, workerA, "2026-12-13T02:00:00.000Z", "2026-12-13T02:01:00.000Z",
+  ), true);
+  assert.equal(await checkpointStore.acquireTenantLease(
+    interruptedTenant, workerB, "2026-12-13T02:02:00.000Z", "2026-12-13T02:04:00.000Z",
+  ), true, "an interrupted worker's expired lease can be recovered");
+  assert.equal(await checkpointStore.renewTenantLease(
+    interruptedTenant, workerA, "2026-12-13T02:02:30.000Z", "2026-12-13T02:04:30.000Z",
+  ), false, "the expired worker cannot renew after recovery");
+  await checkpointStore.releaseTenantLease(interruptedTenant, workerB);
   t.after(async () => {
     await Promise.all([hotTable, warmTable].map(async (TableName) => {
       try { await client.send(new DeleteTableCommand({ TableName })); } catch { /* already removed */ }
