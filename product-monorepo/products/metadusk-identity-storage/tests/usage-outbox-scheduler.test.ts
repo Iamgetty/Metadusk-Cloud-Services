@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import {
+  DynamoDbUsageOutboxCheckpointStore,
   UsageOutboxScheduler,
   type UsageOutboxCheckpoint,
   type UsageOutboxCheckpointStore,
@@ -93,4 +96,56 @@ test("one tenant failure does not prevent other tenants from running and cursor 
   assert.equal(results[1]?.status, "PROCESSED");
   assert.equal(checkpoints.checkpoints.get(tenantA)?.cursor?.SK, "USAGE_EVENT#page-1");
   assert.deepEqual(checkpoints.released, [tenantA, tenantB]);
+});
+
+
+test("DynamoDB checkpoint store uses conditional tenant leases and revision-checked cursor writes", async () => {
+  const commands: unknown[] = [];
+  const client = {
+    async send(command: unknown) {
+      commands.push(command);
+      if (command instanceof GetCommand) return {
+        Item: {
+          revision: 3,
+          cursorPK: `TENANT#${tenantA}`,
+          cursorSK: "USAGE_EVENT#page-3",
+        },
+      };
+      return {};
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const store = new DynamoDbUsageOutboxCheckpointStore(client, "mis-identity-records");
+  assert.equal(await store.acquireTenantLease(
+    tenantA, "scheduler_owner_0004", "2026-12-14T10:00:00.000Z", "2026-12-14T10:01:00.000Z",
+  ), true);
+  const checkpoint = await store.loadTenantCheckpoint(tenantA);
+  assert.equal(checkpoint.revision, 3);
+  assert.equal(checkpoint.cursor?.SK, "USAGE_EVENT#page-3");
+  const saved = await store.saveTenantCheckpoint(
+    checkpoint, "scheduler_owner_0004", "2026-12-14T10:00:30.000Z", cursor,
+  );
+  assert.equal(saved.revision, 4);
+  const acquire = commands[0] as UpdateCommand;
+  assert.match(acquire.input.ConditionExpression ?? "", /leaseUntil <= :now/);
+  const save = commands[2] as UpdateCommand;
+  assert.match(save.input.ConditionExpression ?? "", /leaseOwner = :owner/);
+  assert.match(save.input.ConditionExpression ?? "", /revision = :revision/);
+  assert.equal(save.input.ExpressionAttributeValues?.[":nextRevision"], 4);
+  await assert.rejects(store.saveTenantCheckpoint(
+    checkpoint, "scheduler_owner_0004", "2026-12-14T10:00:30.000Z",
+    { PK: `TENANT#${tenantB}`, SK: "USAGE_EVENT#foreign" },
+  ), /does not belong to the tenant/);
+});
+
+test("DynamoDB checkpoint store rejects corrupt persisted cursor ownership", async () => {
+  const client = {
+    async send(command: unknown) {
+      if (command instanceof GetCommand) return {
+        Item: { revision: 1, cursorPK: `TENANT#${tenantB}`, cursorSK: "USAGE_EVENT#foreign" },
+      };
+      return {};
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const store = new DynamoDbUsageOutboxCheckpointStore(client, "mis-identity-records");
+  await assert.rejects(store.loadTenantCheckpoint(tenantA), /not tenant-bound/);
 });
