@@ -341,3 +341,59 @@ test("recovers idempotently when cleanup transaction commits but its response is
   assert.equal(transactionCalls, 1);
   assert.equal("data" in source, false);
 });
+
+
+test("does not treat an archived source alone as successful transaction-cancel recovery", async () => {
+  const leaseId = Buffer.from(JSON.stringify({ tenantId, identityId, recordId, transitionId, expectedVersion: 3, destination }), "utf8").toString("base64url") + ".lease";
+  const sourceKey = {
+    PK: `TENANT#${tenantId}#IDENTITY#${identityId}`,
+    SK: `RECORD#${recordId}`,
+  };
+  const manifestKey = {
+    PK: `TENANT#${tenantId}`,
+    SK: `LIFECYCLE_ARCHIVE#IDENTITY#${identityId}#RECORD#${recordId}`,
+  };
+  const leaseKey = { PK: sourceKey.PK, SK: `LIFECYCLE_LEASE#RECORD#${recordId}` };
+  const source: Record<string, unknown> = {
+    ...sourceKey, entityType: "IDENTITY_RECORD", tenantId, identityId, recordId,
+    version: 3, data: { displayName: "Pending source" },
+    storageState: "ARCHIVE_PENDING_CLEANUP", archiveRef: "mis/v1/a.json",
+    archiveDigest: "a".repeat(64), archiveTransitionId: transitionId,
+    archiveStorageClass: destination,
+  };
+  const manifest: Record<string, unknown> = {
+    ...manifestKey, entityType: "MIS_ARCHIVE_MANIFEST", tenantId, identityId, recordId,
+    recordVersion: 3, archiveRef: source.archiveRef, digest: source.archiveDigest,
+    transitionId, storageClass: destination, state: "ARCHIVE_PENDING_CLEANUP",
+  };
+  const lease = { ...leaseKey, leaseId, leaseUntil: 2_000_000_000, transitionId, expectedVersion: 3 };
+  const client = {
+    async send(command: { constructor: { name: string }; input: Record<string, unknown> }) {
+      if (command.constructor.name === "GetCommand") {
+        const key = command.input.Key as Record<string, unknown>;
+        if (key.SK === leaseKey.SK) return { Item: lease };
+        if (key.SK === sourceKey.SK) return { Item: { ...source } };
+        if (key.SK === manifestKey.SK) return { Item: { ...manifest } };
+      }
+      if (command.constructor.name === "TransactWriteCommand") {
+        // Simulate a conflicting writer leaving an inconsistent observation.
+        source.storageState = "ARCHIVED";
+        delete source.data;
+        const error = new Error("conditional transaction cancelled");
+        error.name = "TransactionCanceledException";
+        throw error;
+      }
+      throw new Error("Unexpected DynamoDB command: " + command.constructor.name);
+    },
+  };
+  const archive = { async readDestination() { return { digest: "a".repeat(64) }; } };
+  const repository = new DynamoDbStorageTransitionRepository(
+    client as unknown as DynamoDBDocumentClient, "mis-table", archive as never,
+    () => new Date("2026-12-13T00:00:00.000Z"),
+    { async verifyPendingArchivePointer() { return true; } },
+  );
+  await assert.rejects(
+    repository.deleteSourcePayload({ transitionId, leaseId, expectedVersion: 3 }),
+    (error: unknown) => error instanceof Error && error.name === "TransactionCanceledException",
+  );
+});
