@@ -175,8 +175,12 @@ export function readMcsTenantInventoryConfig(
     ? 5000 : Number(env.MIS_MCS_TENANT_INVENTORY_TIMEOUT_MS);
   const maxResponseBytes = env.MIS_MCS_TENANT_INVENTORY_MAX_RESPONSE_BYTES === undefined
     ? 16_384 : Number(env.MIS_MCS_TENANT_INVENTORY_MAX_RESPONSE_BYTES);
-  return {
+  const parsed: McsTenantInventoryConfig = {
     endpoint, bearerToken: token, expectedProviderId: providerId,
     expectedAudience: audience, timeoutMs, maxResponseBytes,
   };
+  // Reuse constructor validation so malformed runtime bounds and unsafe URLs
+  // fail during startup rather than on the first scheduled invocation.
+  new HttpMcsTenantInventoryProvider(parsed);
+  return parsed;
 }
