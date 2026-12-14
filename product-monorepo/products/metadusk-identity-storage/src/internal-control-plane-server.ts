@@ -17,7 +17,7 @@ import {
 } from "./lifecycle-policy-control-plane.js";
 import type { UsageDeadLetterReplayService, UsageDeadLetterReviewService, UsageOutboxCursor } from "./usage-outbox.js";
 import type { UsageReconciliationService } from "./usage-reconciliation.js";
-import type { UsageOutboxScheduler, UsageTenantInventoryProvider } from "./usage-outbox-scheduler.js";
+import type { UsageOutboxScheduler, UsageOutboxTenantScheduleResult, UsageTenantInventoryProvider } from "./usage-outbox-scheduler.js";
 import type { UsageOutboxSchedulerRuntimeConfig } from "./usage-outbox-scheduler-config.js";
 import { UsageReportingAuthorizationError, UsageReportingTenantNotFoundError, type UsageReportingService } from "./usage-reporting.js";
 import {
@@ -160,7 +160,7 @@ export function createMisInternalControlPlaneServer(options: {
         // The caller supplies no tenant IDs or scheduler options. Inventory is
         // obtained only from the injected MCS-owned provider after authentication.
         exactObject(await readBody(request), []);
-        let results;
+        let results: readonly UsageOutboxTenantScheduleResult[];
         try {
           results = await configured.scheduler.runOnceForMcs(context, configured.inventoryProvider);
         } catch {
