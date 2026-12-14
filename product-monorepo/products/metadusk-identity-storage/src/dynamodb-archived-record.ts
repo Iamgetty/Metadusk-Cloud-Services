@@ -33,6 +33,38 @@ export class DynamoDbArchivedRecordRepository {
     if (!tableName.trim()) throw new Error("MIS table name is required.");
   }
 
+  /**
+   * Checks that the customer archive-read resolver can resolve the exact
+   * pending pointer/manifest pair before source cleanup. This deliberately
+   * performs no S3 object read or Glacier restore request: destination bytes
+   * and digest are verified separately by the transition worker.
+   */
+  async verifyPendingArchivePointer(pointer: Record<string, unknown>): Promise<boolean> {
+    const tenantId = pointer.tenantId;
+    const identityId = pointer.identityId;
+    const recordId = pointer.recordId;
+    if (pointer.storageState !== "ARCHIVE_PENDING_CLEANUP" ||
+        typeof tenantId !== "string" || typeof identityId !== "string" ||
+        typeof recordId !== "string" || !Number.isSafeInteger(pointer.version) ||
+        typeof pointer.archiveRef !== "string" ||
+        typeof pointer.archiveDigest !== "string" ||
+        typeof pointer.archiveTransitionId !== "string" ||
+        typeof pointer.archiveStorageClass !== "string") {
+      return false;
+    }
+    const manifest = await this.manifests.get({ tenantId, identityId, recordId });
+    return Boolean(manifest &&
+      manifest.tenantId === tenantId &&
+      manifest.identityId === identityId &&
+      manifest.recordId === recordId &&
+      manifest.recordVersion === pointer.version &&
+      manifest.archiveRef === pointer.archiveRef &&
+      manifest.digest === pointer.archiveDigest &&
+      manifest.transitionId === pointer.archiveTransitionId &&
+      manifest.storageClass === pointer.archiveStorageClass &&
+      manifest.state === "ARCHIVE_PENDING_CLEANUP");
+  }
+
   async readRecord(pointer: Record<string, unknown>): Promise<LifecycleRecord> {
     const { manifest, record } = await this.loadVerified(pointer);
     if (manifest.storageClass !== "S3_GLACIER_INSTANT_RETRIEVAL") {
