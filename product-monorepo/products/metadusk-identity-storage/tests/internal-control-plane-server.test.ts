@@ -333,7 +333,8 @@ test("MCS usage scheduler route requires its scope and enabled runtime configura
   const invocations: unknown[] = [];
   const scheduler = {
     async runOnceForMcs(context: unknown, provider: unknown) {
-      invocations.push({ context, provider });
+      const tenantIds = await (provider as { listEligibleTenantIds(context: unknown): Promise<readonly string[]> }).listEligibleTenantIds(context);
+      invocations.push({ context, provider, tenantIds });
       return [
         { tenantId, status: "PROCESSED", result: { processed: 4, delivered: 4, failed: 0 } },
         { tenantId: "tnt_" + "b".repeat(32), status: "LEASE_BUSY" },
@@ -398,6 +399,29 @@ test("MCS usage scheduler route requires its scope and enabled runtime configura
   assert.deepEqual(body.results.map((item) => item.status), ["PROCESSED", "LEASE_BUSY"]);
   assert.equal(invocations.length, 1);
   assert.equal((invocations[0] as { context: { actorId: string } }).context.actorId, "mcs_usage_scheduler");
+});
+
+test("MCS usage scheduler route fails closed on incomplete enabled bounds", async (t) => {
+  const server = createMisInternalControlPlaneServer({
+    tenants: new TenantControlPlaneService(new MemoryTenantRepository()),
+    verifyMcsToken: async () => ({ sub: "mcs_usage_scheduler", scope: "mcs.mis.usage.scheduler.invoke" }),
+    usageOutboxScheduler: {
+      scheduler: {} as UsageOutboxScheduler,
+      inventoryProvider: { async listEligibleTenantIds() { throw new Error("must not be called"); } },
+      config: { enabled: true, maxTenantsPerRun: 0, leaseMilliseconds: 90_000 },
+    },
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address() as AddressInfo;
+  const response = await fetch(`http://127.0.0.1:${address.port}/internal/v1/usage-outbox/scheduler/run`, {
+    method: "POST",
+    headers: { authorization: "Bearer scheduler", "content-type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "usage_scheduler_unavailable" });
 });
 
 test("MCS usage scheduler route remains unavailable when runtime configuration is disabled", async (t) => {
