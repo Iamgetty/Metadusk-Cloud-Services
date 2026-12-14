@@ -134,7 +134,7 @@ test("DynamoDB checkpoint store uses conditional tenant leases and revision-chec
   assert.match(save.input.ConditionExpression ?? "", /revision = :revision/);
   assert.equal(save.input.ExpressionAttributeValues?.[":nextRevision"], 4);
   await assert.rejects(store.saveTenantCheckpoint(
-    checkpoint, "scheduler_owner_0004", "2026-12-14T10:00:30.000Z",
+    checkpoint, "scheduler_owner_0004_1234567890", "2026-12-14T10:00:30.000Z",
     { PK: `TENANT#${tenantB}`, SK: "USAGE_EVENT#foreign" },
   ), /does not belong to the tenant/);
 });
