@@ -17,6 +17,8 @@ import {
 } from "./lifecycle-policy-control-plane.js";
 import type { UsageDeadLetterReplayService, UsageDeadLetterReviewService, UsageOutboxCursor } from "./usage-outbox.js";
 import type { UsageReconciliationService } from "./usage-reconciliation.js";
+import type { UsageOutboxScheduler, UsageTenantInventoryProvider } from "./usage-outbox-scheduler.js";
+import type { UsageOutboxSchedulerRuntimeConfig } from "./usage-outbox-scheduler-config.js";
 import { UsageReportingAuthorizationError, UsageReportingTenantNotFoundError, type UsageReportingService } from "./usage-reporting.js";
 import {
   OrganisationReviewAuthorizationError,
@@ -121,6 +123,11 @@ export function createMisInternalControlPlaneServer(options: {
   readonly usageDeadLetterReview?: UsageDeadLetterReviewService;
   readonly usageReconciliation?: UsageReconciliationService;
   readonly usageReporting?: UsageReportingService;
+  readonly usageOutboxScheduler?: {
+    readonly scheduler: UsageOutboxScheduler;
+    readonly inventoryProvider: UsageTenantInventoryProvider;
+    readonly config: UsageOutboxSchedulerRuntimeConfig;
+  };
   readonly organisationReviews?: OrganisationReviewService;
   readonly audit?: (event: {
     readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read" | "tenant.usage_read";
@@ -133,6 +140,32 @@ export function createMisInternalControlPlaneServer(options: {
     try {
       const context = await authenticateMcsBearer(request.headers.authorization, options.verifyMcsToken);
       const url = new URL(request.url ?? "/", "http://mis.internal");
+      if (url.pathname === "/internal/v1/usage-outbox/scheduler/run" && request.method === "POST") {
+        if (!context.scopes.includes("mcs.mis.usage.scheduler.invoke")) {
+          throw Object.assign(new Error("MCS usage scheduler invocation scope is required."), { statusCode: 403 });
+        }
+        const configured = options.usageOutboxScheduler;
+        if (!configured || configured.config.enabled !== true) {
+          respond(response, 503, { error: "usage_scheduler_unavailable" });
+          return;
+        }
+        // The caller supplies no tenant IDs or scheduler options. Inventory is
+        // obtained only from the injected MCS-owned provider after authentication.
+        exactObject(await readBody(request), []);
+        const results = await configured.scheduler.runOnceForMcs(context, configured.inventoryProvider);
+        const summary = {
+          attempted: results.length,
+          processed: results.filter((item) => item.status === "PROCESSED").length,
+          leaseBusy: results.filter((item) => item.status === "LEASE_BUSY").length,
+          failed: results.filter((item) => item.status === "FAILED").length,
+        };
+        respond(response, 200, {
+          invocation: { actorId: context.actorId, completedAt: new Date().toISOString() },
+          summary,
+          results: results.map(({ tenantId, status }) => ({ tenantId, status })),
+        });
+        return;
+      }
       if (url.pathname === "/internal/v1/organisation-reviews" && request.method === "POST") {
         if (!options.organisationReviews) {
           respond(response, 503, { error: "organisation_review_unavailable" });
