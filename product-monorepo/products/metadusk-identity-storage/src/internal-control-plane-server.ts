@@ -252,7 +252,7 @@ export function createMisInternalControlPlaneServer(options: {
         return;
       }
 
-      const usageDeadLetterListMatch = url.pathname.match(/^\\/internal\\/v1\\/tenants\\/([^/]+)\\/usage-events\\/dead-letters$/);
+      const usageDeadLetterListMatch = url.pathname.match(/^\/internal\/v1\/tenants\/([^/]+)\/usage-events\/dead-letters$/);
       if (request.method === "GET" && usageDeadLetterListMatch) {
         if (!options.usageDeadLetterReview) {
           respond(response, 503, { error: "usage_dead_letter_review_unavailable" });
