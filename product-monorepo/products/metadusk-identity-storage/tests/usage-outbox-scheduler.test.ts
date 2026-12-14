@@ -96,7 +96,7 @@ test("one tenant failure does not prevent other tenants from running and cursor 
   assert.equal(results[0]?.status, "FAILED");
   assert.equal(results[1]?.status, "PROCESSED");
   assert.equal(checkpoints.checkpoints.get(tenantA)?.cursor?.SK, "USAGE_EVENT#page-1");
-  assert.deepEqual(checkpoints.released, [tenantA, tenantB]);
+  assert.deepEqual(checkpoints.released.map(value => value.split(":")[0]), [tenantA, tenantB]);
 });
 
 
