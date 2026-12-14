@@ -160,7 +160,14 @@ export function createMisInternalControlPlaneServer(options: {
         // The caller supplies no tenant IDs or scheduler options. Inventory is
         // obtained only from the injected MCS-owned provider after authentication.
         exactObject(await readBody(request), []);
-        const results = await configured.scheduler.runOnceForMcs(context, configured.inventoryProvider);
+        let results;
+        try {
+          results = await configured.scheduler.runOnceForMcs(context, configured.inventoryProvider);
+        } catch {
+          // Provider and scheduler exceptions may originate in injected integrations.
+          // Never reflect their raw messages into internal logs or HTTP responses.
+          throw new Error("MCS usage scheduler invocation failed.");
+        }
         const summary = {
           attempted: results.length,
           processed: results.filter((item) => item.status === "PROCESSED").length,
