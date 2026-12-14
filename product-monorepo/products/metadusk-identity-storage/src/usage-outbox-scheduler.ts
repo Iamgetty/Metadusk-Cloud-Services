@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { McsOperatorContext } from "./auth.js";
 import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type {
@@ -151,6 +152,15 @@ export class DynamoDbUsageOutboxCheckpointStore implements UsageOutboxCheckpoint
   }
 }
 
+/**
+ * Trusted MCS provider boundary. Implementations must obtain the inventory
+ * from an MCS-controlled source; they must not accept tenant IDs supplied by
+ * customer requests or unauthenticated callers.
+ */
+export interface UsageTenantInventoryProvider {
+  listEligibleTenantIds(context: McsOperatorContext): Promise<readonly string[]>;
+}
+
 export interface UsageOutboxSchedulerOptions {
   readonly owner: string;
   readonly leaseMilliseconds?: number;
@@ -192,6 +202,29 @@ export class UsageOutboxScheduler {
     }
   }
 
+  /**
+   * Authenticated MCS entry point. The operator context must come from
+   * authenticateMcsBearer/createMcsJwtVerifier; the dedicated scope gates
+   * access to the MCS tenant-inventory provider. The legacy verified envelope
+   * is constructed inside this boundary, never accepted from the HTTP caller.
+   */
+  async runOnceForMcs(
+    context: McsOperatorContext,
+    inventoryProvider: UsageTenantInventoryProvider,
+  ): Promise<readonly UsageOutboxTenantScheduleResult[]> {
+    if (!context?.actorId || !context.scopes.includes("mcs.mis.usage.scheduler.invoke")) {
+      throw new Error("MCS usage scheduler invocation scope is required.");
+    }
+    const tenantIds = await inventoryProvider.listEligibleTenantIds(context);
+    if (!Array.isArray(tenantIds)) throw new Error("MCS tenant inventory provider returned an invalid inventory.");
+    return this.runOnce({ verified: true, tenantIds });
+  }
+
+  /**
+   * Internal scheduling primitive. Production HTTP/worker entry points must
+   * call runOnceForMcs so an authenticated MCS context and trusted provider
+   * are required before inventory reaches this method.
+   */
   async runOnce(input: VerifiedUsageTenantInventory): Promise<readonly UsageOutboxTenantScheduleResult[]> {
     if (input.verified !== true || !Array.isArray(input.tenantIds) || input.tenantIds.length < 1 ||
         input.tenantIds.length > 100 || new Set(input.tenantIds).size !== input.tenantIds.length) {
