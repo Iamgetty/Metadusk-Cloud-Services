@@ -22,11 +22,12 @@ Keep `MIS_USAGE_SCHEDULER_ENABLED=false` until MCS approves activation. When ena
 
 ## 2. Invocation boundary
 
-1. MCS invokes the private scheduler entry point using its approved workload identity.
-2. The MCS authentication boundary validates the token and constructs the trusted `McsOperatorContext`.
+1. MCS sends `POST /internal/v1/usage-outbox/scheduler/run` with an empty JSON object to the separate private control-plane listener, using its approved workload identity.
+2. The listener validates the token and constructs the trusted `McsOperatorContext`; the route requires `mcs.mis.usage.scheduler.invoke` and rejects disabled or mismatched runtime bounds.
 3. MIS requires `mcs.mis.usage.scheduler.invoke` before calling the injected inventory provider.
-4. The provider returns a bounded, fresh, unique eligible-tenant snapshot under the agreed contract.
-5. MIS processes at most the configured tenant count, one bounded outbox page per tenant.
+3. The provider returns a bounded, fresh, unique eligible-tenant snapshot under the agreed contract.
+4. MIS processes at most the configured tenant count, one bounded outbox page per tenant.
+5. The response contains aggregate counts and tenant IDs/statuses, not internal error text or usage-event payloads.
 6. MCS records the invocation result and follows the incident procedure below for failures.
 
 Never expose `UsageOutboxScheduler.runOnce()` as an untrusted HTTP or customer-facing operation. Never accept tenant IDs from a customer request or treat a caller-supplied `verified: true` flag as authentication.
@@ -44,7 +45,7 @@ Do not log identity-record contents, document payloads, access tokens, provider 
 
 ## 4. Recovery and overlap
 
-- **Overlapping invocations:** unique invocation lease tokens and conditional per-tenant leases prevent one invocation from impersonating another. A busy tenant is reported as `LEASE_BUSY`; do not bypass its lease. The fairness pointer advances after the busy attempt so later tenants are not repeatedly blocked behind it. The fairness pointer advances after the busy attempt so later tenants are not repeatedly blocked behind it.
+- **Overlapping invocations:** unique invocation lease tokens and conditional per-tenant leases prevent one invocation from impersonating another. A busy tenant is reported as `LEASE_BUSY`; do not bypass its lease. The fairness pointer advances after the busy attempt so later tenants are not repeatedly blocked behind it.
 - **Interrupted tenant work:** the per-tenant cursor advances only after the bounded runner page completes and the conditional checkpoint write succeeds. A failed page leaves the prior cursor available for retry.
 - **Worker crash with lease held:** do not delete the checkpoint or manually clear a lease. The lease expires; a later invocation may acquire it and resume from the last committed cursor.
 - **Lost lease during processing:** the runner must stop and must not advance the cursor. Investigate repeated lease loss as an overlap, timeout or execution-duration problem.
