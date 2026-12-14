@@ -8,6 +8,7 @@ import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbLifecyclePolicyControlPlane } from "../src/lifecycle-policy-control-plane.js";
 import { UsageDeadLetterReplayService, UsageDeadLetterReviewService } from "../src/usage-outbox.js";
 import type { UsageReconciliationService } from "../src/usage-reconciliation.js";
+import type { UsageOutboxScheduler } from "../src/usage-outbox-scheduler.js";
 import {
   TenantControlPlaneService,
   TenantConflictError,
@@ -325,4 +326,102 @@ test("private MCS dead-letter review route requires its read scope and returns o
   assert.equal("lastError" in (body.events[0] ?? {}), false);
   assert.equal(typeof body.nextCursor, "string");
   assert.deepEqual(calls, [{ tenant: tenantId, limit: 25, cursor: undefined }]);
+});
+
+
+test("MCS usage scheduler route requires its scope and enabled runtime configuration", async (t) => {
+  const invocations: unknown[] = [];
+  const scheduler = {
+    async runOnceForMcs(context: unknown, provider: unknown) {
+      invocations.push({ context, provider });
+      return [
+        { tenantId, status: "PROCESSED", result: { processed: 4, delivered: 4, failed: 0 } },
+        { tenantId: "tnt_" + "b".repeat(32), status: "LEASE_BUSY" },
+      ];
+    },
+  } as unknown as UsageOutboxScheduler;
+  const inventoryProvider = {
+    async listEligibleTenantIds(context: unknown) {
+      invocations.push({ inventoryContext: context });
+      return [tenantId];
+    },
+  };
+  const server = createMisInternalControlPlaneServer({
+    tenants: new TenantControlPlaneService(new MemoryTenantRepository()),
+    verifyMcsToken: async (token) => ({
+      sub: token === "scheduler" ? "mcs_usage_scheduler" : "mcs_read_only",
+      scope: token === "scheduler"
+        ? "mcs.mis.usage.scheduler.invoke"
+        : "mcs.mis.tenants.read",
+    }),
+    usageOutboxScheduler: {
+      scheduler,
+      inventoryProvider,
+      config: { enabled: true, maxTenantsPerRun: 10, leaseMilliseconds: 90_000 },
+    },
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address() as AddressInfo;
+  const url = `http://127.0.0.1:${address.port}/internal/v1/usage-outbox/scheduler/run`;
+
+  const forbidden = await fetch(url, {
+    method: "POST",
+    headers: { authorization: "Bearer read-only", "content-type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(forbidden.status, 403);
+  assert.deepEqual(invocations, []);
+
+  const invalidBody = await fetch(url, {
+    method: "POST",
+    headers: { authorization: "Bearer scheduler", "content-type": "application/json" },
+    body: JSON.stringify({ tenantIds: [tenantId] }),
+  });
+  assert.equal(invalidBody.status, 400);
+  assert.deepEqual(invocations, []);
+
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { authorization: "Bearer scheduler", "content-type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json() as {
+    invocation: { actorId: string };
+    summary: { attempted: number; processed: number; leaseBusy: number; failed: number };
+    results: Array<{ tenantId: string; status: string }>;
+  };
+  assert.equal(body.invocation.actorId, "mcs_usage_scheduler");
+  assert.deepEqual(body.summary, { attempted: 2, processed: 1, leaseBusy: 1, failed: 0 });
+  assert.deepEqual(body.results.map((item) => item.status), ["PROCESSED", "LEASE_BUSY"]);
+  assert.equal(invocations.length, 1);
+  assert.equal((invocations[0] as { context: { actorId: string } }).context.actorId, "mcs_usage_scheduler");
+});
+
+test("MCS usage scheduler route remains unavailable when runtime configuration is disabled", async (t) => {
+  const server = createMisInternalControlPlaneServer({
+    tenants: new TenantControlPlaneService(new MemoryTenantRepository()),
+    verifyMcsToken: async () => ({
+      sub: "mcs_usage_scheduler",
+      scope: "mcs.mis.usage.scheduler.invoke",
+    }),
+    usageOutboxScheduler: {
+      scheduler: {} as UsageOutboxScheduler,
+      inventoryProvider: { async listEligibleTenantIds() { return []; } },
+      config: { enabled: false },
+    },
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address() as AddressInfo;
+  const response = await fetch(`http://127.0.0.1:${address.port}/internal/v1/usage-outbox/scheduler/run`, {
+    method: "POST",
+    headers: { authorization: "Bearer scheduler", "content-type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "usage_scheduler_unavailable" });
 });
