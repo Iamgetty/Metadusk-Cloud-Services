@@ -103,7 +103,7 @@ test("provider rejects redirects, non-JSON responses, HTTP errors and oversized 
     globalThis.fetch = async () => mockResponse({}, 503);
     await assert.rejects(new HttpMcsTenantInventoryProvider(config).listEligibleTenantIds(context), /HTTP 503/);
     globalThis.fetch = async () => new Response("x".repeat(20_000), { headers: { "content-type": "application/json" } });
-    await assert.rejects(new HttpMcsTenantInventoryProvider(config).listEligibleTenantIds(context), /size limit/);
+    await assert.rejects(new HttpMcsTenantInventoryProvider(config).listEligibleTenantIds(context), /response limit/);
   } finally { globalThis.fetch = originalFetch; }
 });
 
