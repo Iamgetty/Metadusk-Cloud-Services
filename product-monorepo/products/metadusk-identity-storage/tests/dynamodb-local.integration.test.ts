@@ -404,7 +404,8 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
   };
   const preview = await reconciliation.reconcileTenant(mcsUsageOperator, tenantId, "2026-12");
   assert.deepEqual(preview, {
-    tenantId, month: "2026-12", eventCount: 1, recordedCount: 9, drift: -8, applied: false,
+    tenantId, month: "2026-12", eventCount: 1, recordedCount: 9, drift: -8,
+    driftDetected: true, status: "DRIFT_DETECTED", applied: false,
   });
   const repaired = await reconciliation.reconcileTenant(mcsUsageOperator, tenantId, "2026-12", true);
   assert.equal(repaired.applied, true);
