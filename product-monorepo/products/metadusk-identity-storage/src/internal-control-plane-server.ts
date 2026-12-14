@@ -262,7 +262,7 @@ export function createMisInternalControlPlaneServer(options: {
         if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
         const rawLimit = url.searchParams.get("limit") ?? "25";
         const limit = Number(rawLimit);
-        if (!/^\\d+$/.test(rawLimit) || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+        if (!/^\d+$/.test(rawLimit) || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
           throw Object.assign(new Error("limit must be an integer between 1 and 100."), { statusCode: 400 });
         }
         let cursor: UsageOutboxCursor | undefined;
