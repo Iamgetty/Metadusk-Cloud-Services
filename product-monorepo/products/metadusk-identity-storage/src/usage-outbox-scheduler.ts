@@ -202,6 +202,11 @@ export class UsageOutboxScheduler {
     }
   }
 
+  /** Confirms the constructed worker uses the exact validated runtime bounds. */
+  matchesRuntimeBounds(maxTenantsPerRun: number, leaseMilliseconds: number): boolean {
+    return this.maxTenantsPerRun === maxTenantsPerRun && this.leaseMilliseconds === leaseMilliseconds;
+  }
+
   /**
    * Authenticated MCS entry point. The operator context must come from
    * authenticateMcsBearer/createMcsJwtVerifier; the dedicated scope gates
