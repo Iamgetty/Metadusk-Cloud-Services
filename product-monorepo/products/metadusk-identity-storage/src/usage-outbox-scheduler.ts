@@ -16,6 +16,7 @@ export interface UsageOutboxCheckpoint {
 
 export interface UsageOutboxCheckpointStore {
   acquireTenantLease(tenantId: string, owner: string, now: string, leaseUntil: string): Promise<boolean>;
+  renewTenantLease(tenantId: string, owner: string, now: string, leaseUntil: string): Promise<boolean>;
   loadTenantCheckpoint(tenantId: string): Promise<UsageOutboxCheckpoint>;
   saveTenantCheckpoint(checkpoint: UsageOutboxCheckpoint, owner: string, now: string, nextCursor?: UsageOutboxCursor): Promise<UsageOutboxCheckpoint>;
   releaseTenantLease(tenantId: string, owner: string): Promise<void>;
@@ -56,6 +57,24 @@ export class DynamoDbUsageOutboxCheckpointStore implements UsageOutboxCheckpoint
         UpdateExpression: "SET leaseOwner = :owner, leaseUntil = :leaseUntil, updatedAt = :now ADD revision :one",
         ConditionExpression: "attribute_not_exists(leaseUntil) OR leaseUntil <= :now OR leaseOwner = :owner",
         ExpressionAttributeValues: { ":owner": owner, ":leaseUntil": leaseUntil, ":now": now, ":one": 1 },
+      }));
+      return true;
+    } catch (error) {
+      if (error instanceof Error && error.name === "ConditionalCheckFailedException") return false;
+      throw error;
+    }
+  }
+
+  async renewTenantLease(tenantId: string, owner: string, now: string, leaseUntil: string): Promise<boolean> {
+    validateTenantId(tenantId); validateLeaseToken(owner);
+    if (Date.parse(leaseUntil) <= Date.parse(now)) throw new Error("leaseUntil must be later than now.");
+    try {
+      await this.client.send(new UpdateCommand({
+        TableName: this.tableName,
+        Key: this.checkpointKey(tenantId),
+        UpdateExpression: "SET leaseUntil = :leaseUntil, updatedAt = :now",
+        ConditionExpression: "leaseOwner = :owner AND leaseUntil > :now",
+        ExpressionAttributeValues: { ":owner": owner, ":leaseUntil": leaseUntil, ":now": now },
       }));
       return true;
     } catch (error) {
@@ -168,8 +187,8 @@ export class UsageOutboxScheduler {
     this.createLeaseToken = options.createLeaseToken ?? (() => `${options.owner}_${randomUUID().replace(/-/g, "")}`);
     this.now = options.now ?? (() => new Date());
     if (!Number.isSafeInteger(this.maxTenantsPerRun) || this.maxTenantsPerRun < 1 || this.maxTenantsPerRun > 100) throw new Error("maxTenantsPerRun must be between 1 and 100.");
-    if (!Number.isSafeInteger(this.leaseMilliseconds) || this.leaseMilliseconds < 5_000 || this.leaseMilliseconds > 15 * 60_000) {
-      throw new Error("scheduler lease must be between 5 seconds and 15 minutes.");
+    if (!Number.isSafeInteger(this.leaseMilliseconds) || this.leaseMilliseconds < 65_000 || this.leaseMilliseconds > 15 * 60_000) {
+      throw new Error("scheduler lease must be between 65 seconds and 15 minutes.");
     }
   }
 
@@ -196,7 +215,17 @@ export class UsageOutboxScheduler {
           continue;
         }
         const checkpoint = await this.checkpoints.loadTenantCheckpoint(tenantId);
-        const result = await this.runner.runTenant(tenantId, checkpoint.cursor);
+        const renewLease = async () => {
+          const heartbeatAt = this.now();
+          const renewed = await this.checkpoints.renewTenantLease(
+            tenantId,
+            leaseToken,
+            heartbeatAt.toISOString(),
+            new Date(heartbeatAt.getTime() + this.leaseMilliseconds).toISOString(),
+          );
+          if (!renewed) throw new Error("Usage outbox scheduler tenant lease was lost.");
+        };
+        const result = await this.runner.runTenant(tenantId, checkpoint.cursor, renewLease);
         await this.checkpoints.saveTenantCheckpoint(checkpoint, leaseToken, this.now().toISOString(), result.nextCursor);
         results.push({ tenantId, status: "PROCESSED", result });
       } catch (error) {
