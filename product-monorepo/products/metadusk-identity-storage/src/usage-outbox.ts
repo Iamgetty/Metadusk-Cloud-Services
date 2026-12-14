@@ -147,7 +147,8 @@ export class DynamoDbUsageOutboxRepository implements UsageOutboxRepository {
     }));
     const events = ((result.Items ?? []) as PendingUsageEvent[]).map(event => ({
       eventId: event.eventId, tenantId: event.tenantId, operation: event.operation,
-      month: event.month, admittedAt: event.admittedAt, attempts: event.attempts,
+      month: event.month, admittedAt: event.admittedAt,
+      ...(event.attempts !== undefined ? { attempts: event.attempts } : {}),
       deliveryStatus: event.deliveryStatus,
     }));
     const next = result.LastEvaluatedKey as UsageOutboxCursor | undefined;
