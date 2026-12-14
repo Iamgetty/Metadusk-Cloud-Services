@@ -140,3 +140,25 @@ test("pending archive pointer preflight rejects mismatched manifest metadata", a
   );
   assert.equal(await repository.verifyPendingArchivePointer(pendingPointer), false);
 });
+
+
+test("rehydration refuses a pointer while archive source cleanup is pending", async () => {
+  let archiveReads = 0;
+  let databaseWrites = 0;
+  const pendingPointer = { ...pointer, storageState: "ARCHIVE_PENDING_CLEANUP" };
+  const client = {
+    async send() {
+      databaseWrites += 1;
+      throw new Error("database must not be touched before archive cleanup commits");
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const repository = new DynamoDbArchivedRecordRepository(
+    client,
+    "mis-table",
+    { async get() { return manifest({ state: "ARCHIVE_PENDING_CLEANUP" }); } },
+    { async readArchiveRecord() { archiveReads += 1; return record; } } as never,
+  );
+  await assert.rejects(repository.rehydrate(pendingPointer), /changed during read or rehydration/);
+  assert.equal(archiveReads, 0);
+  assert.equal(databaseWrites, 0);
+});
