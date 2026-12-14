@@ -106,7 +106,7 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
     "stale checkpoint revisions cannot overwrite a newer cursor",
   );
   assert.equal(await checkpointStore.acquireTenantLease(
-    checkpointTenant, workerA, "2026-12-13T01:07:00.000Z", "2026-12-13T01:09:00.000Z",
+    checkpointTenant, workerA, "2026-12-13T01:05:00.000Z", "2026-12-13T01:07:00.000Z",
   ), false, "the current worker's lease remains exclusive");
   const interruptedTenant = `tnt_${"e".repeat(32)}`;
   assert.equal(await checkpointStore.acquireTenantLease(
