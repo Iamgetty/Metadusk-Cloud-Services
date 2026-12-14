@@ -145,3 +145,27 @@ Activation order:
 Record the approved endpoint contract version, identity/provider configuration references, schedule settings, alert policy version, reviewer assignments, retention policy and deployment change reference in the MCS-controlled operational record. Never store secret values in this document or Git.
 
 Revalidate this document against the exact MIS PR head and its CI results whenever the integration contract changes.
+
+## 9. Tenant-inventory provider wire contract
+
+The MIS adapter `HttpMcsTenantInventoryProvider` calls the configured MCS endpoint with a runtime-injected bearer credential and the authenticated scheduler actor context. It rejects redirects, non-JSON responses, non-success HTTP responses, oversized bodies, malformed tenant IDs, duplicates, unexpected provider identity/audience and expired or excessively long-lived inventory snapshots.
+
+MCS must return a JSON object with this shape:
+
+```json
+{
+  "providerId": "mcs-tenant-registry",
+  "audience": "mis-usage-scheduler",
+  "generatedAt": "2026-12-14T11:59:00.000Z",
+  "expiresAt": "2026-12-14T12:04:00.000Z",
+  "tenantIds": ["tnt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+}
+```
+
+Contract requirements:
+- `providerId` and `audience` must exactly match the configured expected values.
+- Timestamps must be canonical UTC ISO-8601. The snapshot may not be future-dated beyond the permitted clock tolerance, expired, or valid for more than five minutes.
+- `tenantIds` must contain 1–100 unique MIS tenant IDs matching the established tenant identifier format.
+- The endpoint must authenticate the MIS service credential and authorise the scheduler actor/audience. The response must be generated from MCS's authoritative eligibility state.
+- The bearer credential is a transport authentication mechanism, not a cryptographic signature on the response. Protect the endpoint, credential, TLS trust and runtime environment accordingly. If MCS requires signed snapshots or workload identity instead, implement that as a separately reviewed contract rather than treating these fields as proof.
+- Configure `MIS_MCS_TENANT_INVENTORY_URL`, `MIS_MCS_TENANT_INVENTORY_TOKEN`, `MIS_MCS_TENANT_INVENTORY_PROVIDER_ID` and `MIS_MCS_TENANT_INVENTORY_AUDIENCE` together. No values are populated in the example environment. Optional timeout and response-size bounds default to 5 seconds and 16 KiB.
