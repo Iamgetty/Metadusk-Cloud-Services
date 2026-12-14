@@ -270,3 +270,68 @@ test("reports retained source payload as a safe completed archive copy", async (
   });
   assert.equal(fake.wasDeleted(), false);
 });
+
+
+test("recovers when destination write succeeds but its response is lost", async () => {
+  const fake = fakeRepository();
+  const ledger = fakeLedger();
+  let firstWrite = true;
+  const interrupted: StorageTransitionRepository = {
+    ...fake.repository,
+    async writeDestination(command) {
+      const written = await fake.repository.writeDestination(command);
+      if (firstWrite) {
+        firstWrite = false;
+        throw new Error("simulated response loss after durable destination write");
+      }
+      return written;
+    },
+  };
+  await assert.rejects(
+    executeDurableStorageTransition(interrupted, ledger.ledger, { ...input, leaseId: "worker_first" }),
+    /response loss after durable destination write/,
+  );
+  assert.equal(ledger.currentStage(), "COPYING");
+  assert.equal(fake.wasDeleted(), false);
+
+  const recovered = await executeDurableStorageTransition(interrupted, ledger.ledger, {
+    ...input,
+    leaseId: "worker_retry",
+  });
+  assert.equal(recovered.status, "COMPLETED");
+  assert.equal(ledger.currentStage(), "COMPLETED");
+  assert.equal(fake.calls.filter((call) => call === "write-destination").length, 2);
+  assert.equal(fake.wasDeleted(), true);
+});
+
+test("recovers when source transition commits but its response is lost", async () => {
+  const fake = fakeRepository();
+  const ledger = fakeLedger();
+  let firstCommit = true;
+  const interrupted: StorageTransitionRepository = {
+    ...fake.repository,
+    async markSourceTransitioned(command) {
+      const committed = await fake.repository.markSourceTransitioned(command);
+      if (firstCommit) {
+        firstCommit = false;
+        throw new Error("simulated response loss after source marker commit");
+      }
+      return committed;
+    },
+  };
+  await assert.rejects(
+    executeDurableStorageTransition(interrupted, ledger.ledger, { ...input, leaseId: "worker_first" }),
+    /response loss after source marker commit/,
+  );
+  assert.equal(ledger.currentStage(), "DESTINATION_VERIFIED");
+  assert.equal(fake.wasDeleted(), false);
+
+  const recovered = await executeDurableStorageTransition(interrupted, ledger.ledger, {
+    ...input,
+    leaseId: "worker_retry",
+  });
+  assert.equal(recovered.status, "COMPLETED");
+  assert.equal(ledger.currentStage(), "COMPLETED");
+  assert.equal(fake.calls.filter((call) => call === "mark-source").length, 1);
+  assert.equal(fake.wasDeleted(), true);
+});
