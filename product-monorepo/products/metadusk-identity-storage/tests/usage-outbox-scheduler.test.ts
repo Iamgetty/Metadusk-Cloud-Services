@@ -203,6 +203,45 @@ test("DynamoDB checkpoint store uses conditional tenant leases and revision-chec
   ), /does not belong to the tenant/);
 });
 
+test("DynamoDB checkpoint store treats an active foreign lease as busy and permits reacquisition after expiry", async () => {
+  let attempt = 0;
+  const commands: UpdateCommand[] = [];
+  const client = {
+    async send(command: unknown) {
+      commands.push(command as UpdateCommand);
+      attempt += 1;
+      if (attempt === 1) {
+        const error = new Error("lease is still active");
+        error.name = "ConditionalCheckFailedException";
+        throw error;
+      }
+      return {};
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const store = new DynamoDbUsageOutboxCheckpointStore(client, "mis-identity-records");
+
+  const busy = await store.acquireTenantLease(
+    tenantA,
+    "scheduler_worker_lease_new_0001",
+    "2026-12-14T10:00:00.000Z",
+    "2026-12-14T10:01:30.000Z",
+  );
+  const recovered = await store.acquireTenantLease(
+    tenantA,
+    "scheduler_worker_lease_new_0002",
+    "2026-12-14T10:02:00.000Z",
+    "2026-12-14T10:03:30.000Z",
+  );
+
+  assert.equal(busy, false);
+  assert.equal(recovered, true);
+  assert.equal(commands.length, 2);
+  assert.match(commands[0]?.input.ConditionExpression ?? "", /leaseUntil <= :now/);
+  assert.equal(commands[0]?.input.ExpressionAttributeValues?.[":now"], "2026-12-14T10:00:00.000Z");
+  assert.equal(commands[1]?.input.ExpressionAttributeValues?.[":owner"], "scheduler_worker_lease_new_0002");
+  assert.equal(commands[1]?.input.ExpressionAttributeValues?.[":now"], "2026-12-14T10:02:00.000Z");
+});
+
 test("DynamoDB checkpoint store rejects corrupt persisted cursor ownership", async () => {
   const client = {
     async send(command: unknown) {
