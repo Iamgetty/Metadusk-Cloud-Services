@@ -244,13 +244,14 @@ export function createMcsUsageOutboxScheduler() {
  * It is intentionally not auto-started and must be bound behind private networking.
  */
 export function createInternalControlPlaneServer() {
+  const usageOutboxScheduler = createMcsUsageOutboxScheduler();
   return createMisInternalControlPlaneServer({
     tenants: createTenantControlPlaneService(),
     lifecyclePolicies: createLifecyclePolicyControlPlane(),
     usageDeadLetters: createUsageDeadLetterReplayService(),
     usageReconciliation: createUsageReconciliationService(),
     usageReporting: createUsageReportingService(),
-    usageOutboxScheduler: createMcsUsageOutboxScheduler(),
+    ...(usageOutboxScheduler ? { usageOutboxScheduler } : {}),
     verifyMcsToken: createMcsJwtVerifier(),
   });
 }
