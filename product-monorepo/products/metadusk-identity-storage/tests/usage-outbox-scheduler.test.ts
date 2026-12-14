@@ -61,12 +61,15 @@ test("scheduler rotates tenant order between invocations for fair scheduling", a
   } as unknown as UsageOutboxRunner;
   const scheduler = new UsageOutboxScheduler(runner, checkpoints, {
     owner: "scheduler_owner_0002",
+    maxTenantsPerRun: 1,
     now: () => new Date("2026-12-14T10:00:00.000Z"),
   });
-  await scheduler.runOnce({ verified: true, tenantIds: [tenantA, tenantB] });
+  const inventory = { verified: true as const, tenantIds: [tenantA, tenantB] };
+  await scheduler.runOnce(inventory);
+  assert.deepEqual(seen, [tenantA]);
   seen.length = 0;
-  await scheduler.runOnce({ verified: true, tenantIds: [tenantA, tenantB] });
-  assert.deepEqual(seen, [tenantA, tenantB].reverse());
+  await scheduler.runOnce(inventory);
+  assert.deepEqual(seen, [tenantB]);
 });
 
 test("one tenant failure does not prevent other tenants from running and cursor stays unchanged", async () => {
