@@ -71,7 +71,7 @@ This approval establishes architecture and accountability. It does **not** suppl
 
 ### MIS integration requirements
 - The scheduler is an MCS-owned caller; MIS does not self-start a scheduler or discover tenants with a table Scan.
-- Tenant inventory must be authenticated and authorised by a trusted MCS provider. A caller-supplied `verified: true` boolean is not cryptographic proof and must not be treated as an authentication mechanism.
+- The production entry point is `UsageOutboxScheduler.runOnceForMcs()`: it requires an authenticated `McsOperatorContext` carrying `mcs.mis.usage.scheduler.invoke` before it calls the injected `UsageTenantInventoryProvider`. The MCS HTTP/worker boundary must build that context through `authenticateMcsBearer()` with the separately configured MCS JWT verifier. A caller-supplied `verified: true` boolean is not cryptographic proof and must not be treated as an authentication mechanism. The lower-level `runOnce()` remains an internal scheduling primitive and must not be exposed to untrusted callers.
 - Bind inventory provenance to the authenticated provider context, validate tenant IDs, uniqueness, eligibility and bounds, and reject stale or malformed inventory.
 - Keep per-tenant continuation checkpoints, conditional revisions, unique invocation lease tokens, lease renewal and round-robin fairness.
 - Process bounded work and preserve cursors on failure. Delivery remains at-least-once.
