@@ -99,7 +99,7 @@ export class DynamoDbUsageOutboxCheckpointStore implements UsageOutboxCheckpoint
   }
 
   async saveTenantCheckpoint(checkpoint: UsageOutboxCheckpoint, owner: string, now: string, nextCursor?: UsageOutboxCursor): Promise<UsageOutboxCheckpoint> {
-    validateTenantId(checkpoint.tenantId); validateOwner(owner);
+    validateTenantId(checkpoint.tenantId); validateLeaseToken(owner);
     if (!Number.isSafeInteger(checkpoint.revision) || checkpoint.revision < 0) throw new Error("Checkpoint revision is invalid.");
     if (nextCursor && (nextCursor.PK !== `TENANT#${checkpoint.tenantId}` || !nextCursor.SK.startsWith("USAGE_EVENT#"))) {
       throw new Error("Checkpoint cursor does not belong to the tenant event partition.");
@@ -121,7 +121,7 @@ export class DynamoDbUsageOutboxCheckpointStore implements UsageOutboxCheckpoint
   }
 
   async releaseTenantLease(tenantId: string, owner: string): Promise<void> {
-    validateTenantId(tenantId); validateOwner(owner);
+    validateTenantId(tenantId); validateLeaseToken(owner);
     try {
       await this.client.send(new UpdateCommand({
         TableName: this.tableName, Key: this.checkpointKey(tenantId),
