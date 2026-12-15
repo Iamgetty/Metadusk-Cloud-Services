@@ -210,3 +210,54 @@ test("rehydration transaction rechecks restore expiry after the initial availabi
   assert.ok(Number(manifestUpdate.ExpressionAttributeValues?.[":nowEpoch"]) > 2_000_000_000);
   assert.match(String(manifestUpdate.ConditionExpression), /restoreAvailableUntil > :nowEpoch/);
 });
+
+
+test("cold read withholds payload when restore expires during archive download", async () => {
+  let manifestReads = 0;
+  let archiveReads = 0;
+  const times = [
+    new Date("2026-12-13T00:00:00.000Z"),
+    new Date("2033-05-18T03:33:21.000Z"),
+  ];
+  const repository = new DynamoDbArchivedRecordRepository(
+    {} as DynamoDBDocumentClient,
+    "mis-table",
+    {
+      async get() {
+        manifestReads += 1;
+        return manifestReads === 1
+          ? manifest({ restoreAvailableUntil: 2_000_000_000 })
+          : manifest({ restoreAvailableUntil: 2_000_000_000 });
+      },
+    },
+    {
+      async readArchiveRecord() {
+        archiveReads += 1;
+        return record;
+      },
+    } as never,
+    () => times.shift() ?? new Date("2033-05-18T03:33:21.000Z"),
+  );
+  await assert.rejects(repository.readRecord(pointer), ArchiveRestoreRequiredError);
+  assert.equal(archiveReads, 1);
+  assert.equal(manifestReads, 2);
+});
+
+test("cold read rejects archive pointer replacement during download", async () => {
+  let manifestReads = 0;
+  const repository = new DynamoDbArchivedRecordRepository(
+    {} as DynamoDBDocumentClient,
+    "mis-table",
+    {
+      async get() {
+        manifestReads += 1;
+        return manifestReads === 1
+          ? manifest()
+          : manifest({ archiveRef: "mis/v1/replaced.json" });
+      },
+    },
+    { async readArchiveRecord() { return record; } } as never,
+    () => new Date("2026-12-13T00:00:00.000Z"),
+  );
+  await assert.rejects(repository.readRecord(pointer), /changed during read or rehydration/);
+});
