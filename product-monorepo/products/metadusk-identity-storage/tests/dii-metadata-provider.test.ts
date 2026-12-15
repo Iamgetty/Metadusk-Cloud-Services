@@ -244,3 +244,19 @@ test("rejects unknown system operations instead of treating them as registered",
   }));
   assert.equal(response.status, 404);
 });
+
+
+test("DII system health returns the adapter-compatible ready envelope only for a complete provider", async () => {
+  const handler = createDiiMetadataProviderHandler({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: completeRegistry(),
+  });
+  const response = await handler(new Request("https://mis.example/v1/dii/metadata/system/health", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tenantId, args: [] }),
+  }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, tenantId, result: { status: "ready" } });
+});
