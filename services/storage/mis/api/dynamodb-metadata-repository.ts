@@ -32,7 +32,7 @@ export type MisAuditReceipt = Readonly<{
 }>;
 
 const TENANT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-const ID = /^[A-Za-z0-9_-]{8,128}$/;
+const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 const TYPE = /^[a-z][a-zA-Z0-9_-]{1,63}$/;
 
 function assertTenant(tenantId: string): void {
