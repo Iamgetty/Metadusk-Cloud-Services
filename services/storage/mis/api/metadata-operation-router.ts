@@ -33,6 +33,10 @@ const OPERATION_ALLOWLIST = Object.freeze({
 
 const FORBIDDEN_KEY = /(?:password|passwd|secret|verifier|credentialhash|mfa|totp|recovery|privatekey|private_key|access.?token|refresh.?token|session.?cookie|authorization)/i;
 const TENANT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const SECRET_PROVIDER_ONLY_OPERATIONS = new Set([
+  "applications.authenticate", "applications.rotate",
+  "serviceIdentities.authenticate", "serviceIdentities.rotate",
+]);
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_RESPONSE_BYTES = 512 * 1024;
 
@@ -169,6 +173,9 @@ export function createMisMetadataOperationRouter(options: {
       return json(400, { error: "invalid_request" });
     }
 
+    if (SECRET_PROVIDER_ONLY_OPERATIONS.has(group + "." + method)) {
+      return json(501, { error: "separate_secret_provider_required" });
+    }
     const handler = options.registries[group]?.[method];
     if (typeof handler !== "function") return json(501, { error: "operation_not_implemented" });
     const context: MisOperationContext = Object.freeze({
@@ -178,6 +185,7 @@ export function createMisMetadataOperationRouter(options: {
     });
     try {
       const result = await handler(...body.args, context);
+      if (containsForbiddenMaterial(result)) return json(502, { error: "invalid_service_response" });
       const serialized = JSON.stringify({ tenantId: principal.tenantId, result });
       if (new TextEncoder().encode(serialized).byteLength > MAX_RESPONSE_BYTES) {
         return json(502, { error: "response_too_large" });
