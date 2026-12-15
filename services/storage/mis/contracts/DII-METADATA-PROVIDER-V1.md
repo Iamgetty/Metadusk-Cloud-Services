@@ -84,3 +84,16 @@ DII must run its existing metadata/OAuth-state conformance runner against a synt
 ## 7. Release boundary
 
 This contract creates no cloud resources and authorizes no deployment. MIS must not be enabled as a DII persistence provider until the API implementation, service authentication, tenant isolation, transaction semantics, secret separation and full provider conformance have passed review. MIS remains optional and is not a prerequisite for DII Choices 1 or 2.
+
+## 8. Secret-provider split status
+
+The MCS API implementation intentionally returns `501 separate_secret_provider_required` for:
+
+- `applications.authenticate`
+- `applications.rotate`
+- `serviceIdentities.authenticate`
+- `serviceIdentities.rotate`
+
+These operations must not be implemented by persisting client/service secret verifiers in MIS. DII is defining a separate versioned customer credential secret-store contract for verifier creation, verification, staged rotation, commit/abort and revocation. Until an approved secret provider is integrated, the above operations remain unsupported and full DII metadata-provider parity is unavailable.
+
+The API also rejects secret-bearing request payloads and secret-bearing operation results. The repository applies the same secret exclusion defensively before persistence; a router-only check is not considered sufficient.
