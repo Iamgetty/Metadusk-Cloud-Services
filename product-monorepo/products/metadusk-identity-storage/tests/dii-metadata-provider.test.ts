@@ -161,7 +161,7 @@ test("provider readiness stays closed until every non-secret operation has a sch
   const handler = createDiiMetadataProviderHandler({
     authenticate: async () => principal,
     readiness: async () => true,
-    registries: completeRegistry({ applications: { find: operation(async () => ({})) } }),
+    registries: { applications: { find: operation(async () => ({})) } },
   });
   const response = await handler(new Request("https://mis.example/health/ready"));
   assert.equal(response.status, 503);
@@ -186,7 +186,7 @@ test("rejects tenant spoofing and extra top-level fields", async () => {
   const handler = createDiiMetadataProviderHandler({
     authenticate: async () => principal,
     readiness: async () => true,
-    registries: { applications: { find: operation(async () => ({})) } },
+    registries: completeRegistry({ applications: { find: operation(async () => ({})) } }),
   });
   for (const body of [
     { tenantId: "another-tenant", args: ["app_00000001"] },
