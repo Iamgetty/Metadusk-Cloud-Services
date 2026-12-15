@@ -1,0 +1,173 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createDiiMetadataProviderHandler, type DiiMetadataOperationDefinition } from "../src/dii-metadata-provider.js";
+
+const tenantId = "mdi-conformance-staging";
+const principal = {
+  servicePrincipalId: "dii-staging-provider",
+  tenantId,
+  scopes: ["mis:metadata:read", "mis:metadata:write"],
+};
+
+function operation(
+  handle: DiiMetadataOperationDefinition["handle"],
+  validateArgs: DiiMetadataOperationDefinition["validateArgs"] = args => args.length === 1 && typeof args[0] === "string",
+  validateResult: DiiMetadataOperationDefinition["validateResult"] = result => Boolean(result && typeof result === "object"),
+): DiiMetadataOperationDefinition {
+  return { handle, validateArgs, validateResult };
+}
+
+test("serves the DII adapter route and exact success envelope with validated operation schemas", async () => {
+  let context: unknown;
+  const handler = createDiiMetadataProviderHandler({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: {
+      applications: {
+        find: operation(async (args, receivedContext) => {
+          context = receivedContext;
+          return { applicationId: args[0] };
+        }),
+      },
+    },
+    createRequestId: () => "req_dii_00000001",
+  });
+  const response = await handler(new Request("https://mis.example/v1/dii/metadata/applications/find", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tenantId, args: ["app_00000001"] }),
+  }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    ok: true,
+    tenantId,
+    result: { applicationId: "app_00000001" },
+  });
+  assert.deepEqual(context, {
+    tenantId,
+    principalId: principal.servicePrincipalId,
+    requestId: "req_dii_00000001",
+  });
+});
+
+test("rejects invalid operation arguments before calling the handler", async () => {
+  let called = false;
+  const handler = createDiiMetadataProviderHandler({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: { applications: { find: operation(async () => { called = true; return {}; }) } },
+  });
+  const response = await handler(new Request("https://mis.example/v1/dii/metadata/applications/find", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tenantId, args: [{ unexpected: true }] }),
+  }));
+  assert.equal(response.status, 400);
+  assert.equal(called, false);
+});
+
+test("rejects secret-bearing inputs, bearer strings and compact JWTs", async () => {
+  for (const value of [
+    { clientSecret: "not-allowed" },
+    { metadata: "Bearer " + "x".repeat(48) },
+    { metadata: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.signaturevalue123" },
+  ]) {
+    let called = false;
+    const handler = createDiiMetadataProviderHandler({
+      authenticate: async () => principal,
+      readiness: async () => true,
+      registries: { applications: { create: operation(async () => { called = true; return {}; }, () => true) } },
+    });
+    const response = await handler(new Request("https://mis.example/v1/dii/metadata/applications/create", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tenantId, args: [value] }),
+    }));
+    assert.equal(response.status, 400);
+    assert.equal(called, false);
+  }
+});
+
+test("rejects secret-bearing results and results outside the declared schema", async () => {
+  const handler = createDiiMetadataProviderHandler({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: {
+      applications: {
+        find: operation(async () => ({ clientSecret: "must-not-escape" }), undefined, () => true),
+      },
+    },
+  });
+  const response = await handler(new Request("https://mis.example/v1/dii/metadata/applications/find", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tenantId, args: ["app_00000001"] }),
+  }));
+  assert.equal(response.status, 502);
+  assert.equal(JSON.stringify(await response.json()).includes("must-not-escape"), false);
+});
+
+test("keeps verifier operations outside MIS", async () => {
+  let called = false;
+  const handler = createDiiMetadataProviderHandler({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: {
+      applications: {
+        authenticate: operation(async () => { called = true; return {}; }),
+      },
+    },
+  });
+  const response = await handler(new Request("https://mis.example/v1/dii/metadata/applications/authenticate", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tenantId, args: ["app_00000001"] }),
+  }));
+  assert.equal(response.status, 501);
+  assert.equal((await response.json() as { error: string }).error, "separate_secret_provider_required");
+  assert.equal(called, false);
+});
+
+test("provider readiness stays closed until every non-secret operation has a schema and handler", async () => {
+  const handler = createDiiMetadataProviderHandler({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: { applications: { find: operation(async () => ({})) } },
+  });
+  const response = await handler(new Request("https://mis.example/health/ready"));
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { ok: false, error: "not_ready" });
+});
+
+test("requires authenticated tenant context and the correct operation scope", async () => {
+  const handler = createDiiMetadataProviderHandler({
+    authenticate: async () => ({ ...principal, scopes: ["mis:metadata:write"] }),
+    readiness: async () => true,
+    registries: { applications: { find: operation(async () => ({})) } },
+  });
+  const response = await handler(new Request("https://mis.example/v1/dii/metadata/applications/find", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tenantId, args: ["app_00000001"] }),
+  }));
+  assert.equal(response.status, 403);
+});
+
+test("rejects tenant spoofing and extra top-level fields", async () => {
+  const handler = createDiiMetadataProviderHandler({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: { applications: { find: operation(async () => ({})) } },
+  });
+  for (const body of [
+    { tenantId: "another-tenant", args: ["app_00000001"] },
+    { tenantId, args: ["app_00000001"], extra: true },
+  ]) {
+    const response = await handler(new Request("https://mis.example/v1/dii/metadata/applications/find", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }));
+    assert.equal(response.status, 400);
+  }
+});
