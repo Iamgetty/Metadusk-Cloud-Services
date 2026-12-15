@@ -96,8 +96,14 @@ test("cold rehydration atomically restores the payload and marks the manifest re
   const transaction = commands.find((command) => command instanceof TransactWriteCommand) as TransactWriteCommand;
   const items = transaction.input.TransactItems ?? [];
   assert.equal(items.length, 3);
-  assert.ok(items.some((item) => "Update" in item && item.Update?.UpdateExpression?.includes("SET #data = :data")));
-  assert.ok(items.some((item) => "Update" in item && item.Update?.ExpressionAttributeValues?.[":rehydrated"] === "REHYDRATED"));
+  const sourceUpdate = items.find((item) => "Update" in item && item.Update?.UpdateExpression?.includes("SET #data = :data"))?.Update;
+  assert.ok(sourceUpdate);
+  assert.match(String(sourceUpdate.ConditionExpression), /archiveRef = :archiveRef/);
+  assert.match(String(sourceUpdate.ConditionExpression), /archiveStorageClass = :storageClass/);
+  const manifestUpdate = items.find((item) => "Update" in item && item.Update?.ExpressionAttributeValues?.[":rehydrated"] === "REHYDRATED")?.Update;
+  assert.ok(manifestUpdate);
+  assert.match(String(manifestUpdate.ConditionExpression), /restoreAvailableUntil > :nowEpoch/);
+  assert.match(String(manifestUpdate.ConditionExpression), /archiveRef = :archiveRef/);
   assert.ok(items.some((item) => "ConditionCheck" in item));
 });
 
@@ -161,4 +167,46 @@ test("rehydration refuses a pointer while archive source cleanup is pending", as
   await assert.rejects(repository.rehydrate(pendingPointer), /changed during read or rehydration/);
   assert.equal(archiveReads, 0);
   assert.equal(databaseWrites, 0);
+});
+
+
+test("rehydration transaction rechecks restore expiry after the initial availability read", async () => {
+  const commands: unknown[] = [];
+  let getCount = 0;
+  const client = {
+    async send(command: unknown) {
+      commands.push(command);
+      if (command instanceof GetCommand) {
+        getCount += 1;
+        return getCount === 1
+          ? { Item: { status: "ACTIVE", version: 9 } }
+          : { Item: pointer };
+      }
+      if (command instanceof TransactWriteCommand) {
+        const error = new Error("restore expired before transaction commit");
+        error.name = "TransactionCanceledException";
+        throw error;
+      }
+      throw new Error("Unexpected command");
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const times = [
+    new Date("2026-12-13T00:00:00.000Z"),
+    new Date("2033-05-18T03:33:21.000Z"),
+    new Date("2033-05-18T03:33:21.000Z"),
+  ];
+  const repository = new DynamoDbArchivedRecordRepository(
+    client,
+    "mis-table",
+    { async get() { return manifest({ restoreAvailableUntil: 2_000_000_000 }); } },
+    { async readArchiveRecord() { return record; } } as never,
+    () => times.shift() ?? new Date("2033-05-18T03:33:21.000Z"),
+  );
+  assert.equal(await repository.rehydrate(pointer), "CONFLICT");
+  const transaction = commands.find((command) => command instanceof TransactWriteCommand) as TransactWriteCommand;
+  const items = transaction.input.TransactItems ?? [];
+  const manifestUpdate = items.find((item) => "Update" in item && item.Update?.ExpressionAttributeValues?.[":rehydrated"] === "REHYDRATED")?.Update;
+  assert.ok(manifestUpdate);
+  assert.ok(Number(manifestUpdate.ExpressionAttributeValues?.[":nowEpoch"]) > 2_000_000_000);
+  assert.match(String(manifestUpdate.ConditionExpression), /restoreAvailableUntil > :nowEpoch/);
 });
