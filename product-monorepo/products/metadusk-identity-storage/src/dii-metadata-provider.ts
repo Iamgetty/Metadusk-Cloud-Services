@@ -1,3 +1,5 @@
+import type { TokenVerifier } from "./auth.js";
+
 import { randomUUID } from "node:crypto";
 
 export type DiiMetadataPrincipal = Readonly<{
@@ -139,6 +141,32 @@ function completeRegistry(registries: DiiMetadataRegistries): boolean {
     }
   }
   return true;
+}
+
+/**
+ * Build a tenant-bound service-principal authenticator from the independently
+ * configured MCS/DII service-token verifier. This deliberately accepts the
+ * DII conformance tenant namespace as well as MCS tenant IDs.
+ */
+export function createDiiMetadataAuthenticator(verifyToken: TokenVerifier) {
+  if (typeof verifyToken !== "function") throw new TypeError("A DII service-token verifier is required.");
+  return async function authenticate(request: Request): Promise<DiiMetadataPrincipal | null> {
+    const match = request.headers.get("authorization")?.match(/^Bearer\\s+([^\\s]+)$/i);
+    if (!match?.[1]) return null;
+    try {
+      const claims = await verifyToken(match[1]);
+      const tenantId = typeof claims.tenant_id === "string" ? claims.tenant_id : "";
+      const servicePrincipalId = typeof claims.sub === "string" ? claims.sub : "";
+      const rawScopes = claims.scope ?? claims.scp;
+      const scopes = Array.isArray(rawScopes)
+        ? rawScopes.filter((scope): scope is string => typeof scope === "string")
+        : typeof rawScopes === "string" ? rawScopes.split(/\\s+/).filter(Boolean) : [];
+      if (!TENANT_ID.test(tenantId) || !servicePrincipalId || servicePrincipalId.length > 128) return null;
+      return Object.freeze({ tenantId, servicePrincipalId, scopes });
+    } catch {
+      return null;
+    }
+  };
 }
 
 /**
