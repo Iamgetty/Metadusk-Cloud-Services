@@ -155,7 +155,7 @@ export function createMisMetadataOperationRouter(options: {
       }
     }
 
-    const match = /^\/v1\/metadata\/([A-Za-z][A-Za-z0-9]*)\/([A-Za-z][A-Za-z0-9]*)$/.exec(url.pathname);
+    const match = /^\/v1\/dii\/metadata\/([A-Za-z][A-Za-z0-9]*)\/([A-Za-z][A-Za-z0-9]*)$/.exec(url.pathname);
     if (request.method !== "POST" || !match) return json(404, { error: "not_found" });
     const [, group, method] = match;
     const allowed = (OPERATION_ALLOWLIST as Record<string, readonly string[]>)[group];
