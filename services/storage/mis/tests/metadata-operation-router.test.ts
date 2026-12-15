@@ -13,12 +13,14 @@ test("binds tenant identity to authenticated service principal, not request body
     registries: { applications: { find: async (...args: unknown[]) => { received = args; return { id: "app_00000001" }; } } },
     createRequestId: () => "request_00000001",
   });
-  const response = await router(new Request("https://mis.example/v1/metadata/applications/find", {
+  const response = await router(new Request("https://mis.example/v1/dii/metadata/applications/find", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ tenantId, args: ["app_00000001"] }),
   }));
   assert.equal(response.status, 200);
-  assert.equal((await response.json() as { tenantId: string }).tenantId, tenantId);
+  const envelope = await response.json() as { ok: boolean; tenantId: string };
+  assert.equal(envelope.ok, true);
+  assert.equal(envelope.tenantId, tenantId);
   assert.equal((received[1] as { tenantId: string }).tenantId, tenantId);
   assert.equal((received[1] as { principalId: string }).principalId, principal.servicePrincipalId);
 });
@@ -30,7 +32,7 @@ test("rejects body tenant spoofing before calling an operation", async () => {
     readiness: async () => true,
     registries: { applications: { find: async () => { called = true; return null; } } },
   });
-  const response = await router(new Request("https://mis.example/v1/metadata/applications/find", {
+  const response = await router(new Request("https://mis.example/v1/dii/metadata/applications/find", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ tenantId: "tnt_" + "b".repeat(32), args: ["app_00000001"] }),
   }));
@@ -45,7 +47,7 @@ test("rejects credential and secret material recursively", async () => {
     readiness: async () => true,
     registries: { applications: { create: async () => { called = true; return {}; } } },
   });
-  const response = await router(new Request("https://mis.example/v1/metadata/applications/create", {
+  const response = await router(new Request("https://mis.example/v1/dii/metadata/applications/create", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ tenantId, args: [{ display: { passwordHash: "never-store" } }] }),
   }));
@@ -59,7 +61,7 @@ test("returns not implemented rather than pretending unsupported operations succ
     readiness: async () => true,
     registries: { applications: {} },
   });
-  const response = await router(new Request("https://mis.example/v1/metadata/applications/find", {
+  const response = await router(new Request("https://mis.example/v1/dii/metadata/applications/find", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ tenantId, args: ["app_00000001"] }),
   }));
@@ -72,7 +74,7 @@ test("enforces bounded JSON streaming and content type", async () => {
     readiness: async () => true,
     registries: { applications: { find: async () => null } },
   });
-  const response = await router(new Request("https://mis.example/v1/metadata/applications/find", {
+  const response = await router(new Request("https://mis.example/v1/dii/metadata/applications/find", {
     method: "POST", headers: { "content-type": "text/plain" }, body: "{}",
   }));
   assert.equal(response.status, 400);
@@ -90,8 +92,8 @@ test("does not expose application or service-identity verifier operations throug
     },
   });
   for (const route of [
-    "/v1/metadata/applications/authenticate",
-    "/v1/metadata/serviceIdentities/rotate",
+    "/v1/dii/metadata/applications/authenticate",
+    "/v1/dii/metadata/serviceIdentities/rotate",
   ]) {
     const response = await router(new Request("https://mis.example" + route, {
       method: "POST", headers: { "content-type": "application/json" },
@@ -108,7 +110,7 @@ test("rejects secret-bearing service results instead of returning them to client
     readiness: async () => true,
     registries: { applications: { find: async () => ({ clientSecret: "must-not-escape" }) } },
   });
-  const response = await router(new Request("https://mis.example/v1/metadata/applications/find", {
+  const response = await router(new Request("https://mis.example/v1/dii/metadata/applications/find", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ tenantId, args: ["app_00000001"] }),
   }));
@@ -123,7 +125,7 @@ test("accepts application/json with a UTF-8 charset parameter", async () => {
     readiness: async () => true,
     registries: { applications: { find: async () => ({ id: "app_00000002" }) } },
   });
-  const response = await router(new Request("https://mis.example/v1/metadata/applications/find", {
+  const response = await router(new Request("https://mis.example/v1/dii/metadata/applications/find", {
     method: "POST",
     headers: { "content-type": "application/json; charset=utf-8" },
     body: JSON.stringify({ tenantId, args: ["app_00000002"] }),
@@ -138,7 +140,7 @@ test("rejects malformed declared content length before reading the body", async 
     readiness: async () => true,
     registries: { applications: { find: async () => null } },
   });
-  const response = await router(new Request("https://mis.example/v1/metadata/applications/find", {
+  const response = await router(new Request("https://mis.example/v1/dii/metadata/applications/find", {
     method: "POST",
     headers: { "content-type": "application/json", "content-length": "not-a-number" },
     body: JSON.stringify({ tenantId, args: ["app_00000001"] }),
@@ -158,11 +160,41 @@ test("rejects raw bearer and compact JWT strings hidden under generic argument f
       readiness: async () => true,
       registries: { applications: { create: async () => { called = true; return { id: "app_00000001" }; } } },
     });
-    const response = await router(new Request("https://mis.example/v1/metadata/applications/create", {
+    const response = await router(new Request("https://mis.example/v1/dii/metadata/applications/create", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ tenantId, args: [{ metadata: hiddenValue }] }),
     }));
     assert.equal(response.status, 400);
     assert.equal(called, false);
   }
+});
+
+
+test("implements the DII health operation and its success envelope", async () => {
+  const router = createMisMetadataOperationRouter({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: { system: { health: async () => ({ status: "ready" }) } },
+  });
+  const response = await router(new Request("https://mis.example/v1/dii/metadata/system/health", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tenantId, args: [] }),
+  }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, tenantId, result: { status: "ready" } });
+});
+
+test("rejects extra top-level request fields", async () => {
+  let called = false;
+  const router = createMisMetadataOperationRouter({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: { applications: { find: async () => { called = true; return null; } } },
+  });
+  const response = await router(new Request("https://mis.example/v1/dii/metadata/applications/find", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tenantId, args: ["app_00000001"], extra: true }),
+  }));
+  assert.equal(response.status, 400);
+  assert.equal(called, false);
 });
