@@ -67,7 +67,7 @@ async function readBoundedJson(request: Request): Promise<unknown> {
   if (declared && (!/^\d+$/.test(declared) || Number(declared) > MAX_BODY_BYTES)) {
     throw new Error("body-too-large");
   }
-  if (!/^application\\/json(?:\\s*;|$)/i.test(request.headers.get("content-type") ?? "")) {
+  if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get("content-type") ?? "")) {
     throw new Error("invalid-content-type");
   }
   if (!request.body) throw new Error("empty-body");
