@@ -37,9 +37,9 @@ Readiness is tenant-scoped and must fail if the principal is not authorized for 
 
 ### Metadata operation
 
-POST /v1/metadata/{group}/{method}
+POST /v1/dii/metadata/{group}/{method}
 
-Request JSON contains tenantId and args (an array of operation arguments). Success JSON contains tenantId and result.
+Request JSON contains tenantId and args (an array of operation arguments). Success JSON contains `ok=true`, `tenantId` and `result`. The system health operation returns `result.status=ready`; it is used by the DII adapter's provider health check. `system.health` and `system.cleanupExpired` are service operations, not identity metadata groups.
 
 The route and method must be allowlisted. The service must validate each method's argument and result schema against the versioned contract; it must not expose arbitrary DynamoDB Query, Scan, PutItem, UpdateItem, DeleteItem or PartiQL access.
 
