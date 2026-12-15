@@ -60,15 +60,43 @@ function containsForbiddenMaterial(value: unknown, depth = 0): boolean {
 
 async function readBoundedJson(request: Request): Promise<unknown> {
   const declared = request.headers.get("content-length");
-  if (declared && (!/^\d+$/.test(declared) || Number(declared) > MAX_BODY_BYTES)) {
+  if (declared && (!/^\\d+$/.test(declared) || Number(declared) > MAX_BODY_BYTES)) {
     throw new Error("body-too-large");
   }
-  const bytes = new Uint8Array(await request.arrayBuffer());
-  if (bytes.byteLength > MAX_BODY_BYTES) throw new Error("body-too-large");
+  if (!/^application\\/json(?:\\s*;|$)/i.test(request.headers.get("content-type") ?? "")) {
+    throw new Error("invalid-content-type");
+  }
+  if (!request.body) throw new Error("empty-body");
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_BODY_BYTES) {
+        value.fill(0);
+        await reader.cancel();
+        throw new Error("body-too-large");
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+      chunk.fill(0);
+    }
+    try {
+      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } finally {
+      bytes.fill(0);
+    }
   } finally {
-    bytes.fill(0);
+    for (const chunk of chunks) chunk.fill(0);
+    try { reader.releaseLock(); } catch { /* best-effort stream cleanup */ }
   }
 }
 
