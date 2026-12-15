@@ -217,7 +217,7 @@ export function createDiiMetadataProviderHandler(options: {
         : json(503, { ok: false, error: "not_ready" });
     }
     const methods = (GROUPS as Record<string, readonly string[]>)[group];
-    if (group !== "system" && !methods?.includes(method)) return json(404, { error: "not_found" });
+    if (!methods?.includes(method)) return json(404, { error: "not_found" });
     if (SECRET_PROVIDER_ONLY.has(group + "." + method)) {
       return json(501, { ok: false, error: "separate_secret_provider_required" });
     }
