@@ -64,7 +64,7 @@ function containsForbiddenMaterial(value: unknown, depth = 0): boolean {
 
 async function readBoundedJson(request: Request): Promise<unknown> {
   const declared = request.headers.get("content-length");
-  if (declared && (!/^\\d+$/.test(declared) || Number(declared) > MAX_BODY_BYTES)) {
+  if (declared && (!/^\d+$/.test(declared) || Number(declared) > MAX_BODY_BYTES)) {
     throw new Error("body-too-large");
   }
   if (!/^application\\/json(?:\\s*;|$)/i.test(request.headers.get("content-type") ?? "")) {
