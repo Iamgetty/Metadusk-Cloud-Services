@@ -50,6 +50,16 @@ function tenantKey(tenantId: string): string {
 function recordKey(recordType: string, recordId: string): string {
   return `${recordType.toUpperCase()}#${recordId}`;
 }
+function containsForbiddenMaterial(value: unknown, depth = 0): boolean {
+  if (depth > 12) return true;
+  if (Array.isArray(value)) return value.some(item => containsForbiddenMaterial(item, depth + 1));
+  if (!value || typeof value !== "object") return false;
+  for (const [key, child] of Object.entries(value)) {
+    if (/(?:password|passwd|secret|verifier|credentialhash|mfa|totp|recovery|privatekey|private_key|access.?token|refresh.?token|session.?cookie|authorization)/i.test(key) ||
+        containsForbiddenMaterial(child, depth + 1)) return true;
+  }
+  return false;
+}
 function isConditionalFailure(error: unknown): boolean {
   return Boolean(error && typeof error === "object" &&
     "name" in error && (error as { name?: unknown }).name === "ConditionalCheckFailedException");
@@ -100,12 +110,18 @@ export class DynamoDbMisMetadataRepository {
   }> {
     assertTenant(tenantId); assertType(recordType);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new TypeError("MIS list limit must be between 1 and 100.");
+    const prefix = recordType.toUpperCase() + "#";
+    if (cursor && (cursor.PK !== tenantKey(tenantId) ||
+        typeof cursor.SK !== "string" || !cursor.SK.startsWith(prefix) ||
+        Object.keys(cursor).some(key => !["PK", "SK"].includes(key)))) {
+      throw new TypeError("MIS pagination cursor is not bound to the requested tenant and record type.");
+    }
     const result = await this.client.send(new QueryCommand({
       TableName: this.tableName,
       KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
       ExpressionAttributeValues: {
         ":pk": tenantKey(tenantId),
-        ":prefix": recordType.toUpperCase() + "#",
+        ":prefix": prefix,
       },
       Limit: limit,
       ConsistentRead: true,
@@ -130,7 +146,8 @@ export class DynamoDbMisMetadataRepository {
     if (expectedVersion !== null && (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1)) {
       throw new TypeError("Expected MIS record version is invalid.");
     }
-    if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new TypeError("MIS record payload must be an object.");
+    if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+        containsForbiddenMaterial(payload)) throw new TypeError("MIS record payload must not contain authentication secrets or credential verifiers.");
     const existing = await this.get(tenantId, recordType, recordId);
     const actualVersion = existing?.version ?? null;
     if (actualVersion !== expectedVersion) throw Object.assign(new Error("MIS record version conflict."), { code: "MIS_VERSION_CONFLICT" });
@@ -198,6 +215,8 @@ export class DynamoDbMisMetadataRepository {
     assertId(sessionRevocation.recordId); assertId(audit.receiptId);
     if (nextRecord.tenantId !== tenantId || nextRecord.recordType !== recordType ||
         nextRecord.recordId !== recordId || nextRecord.version !== expectedVersion + 1 ||
+        nextRecord.PK !== tenantKey(tenantId) || nextRecord.SK !== recordKey(recordType, recordId) ||
+        containsForbiddenMaterial(nextRecord.payload) ||
         !/^[a-f0-9]{64}$/.test(audit.digest)) {
       throw new TypeError("MIS lifecycle transaction is invalid.");
     }
