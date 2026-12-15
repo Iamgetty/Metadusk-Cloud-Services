@@ -75,6 +75,30 @@ export class DynamoDbArchivedRecordRepository {
         throw new ArchiveRestoreRequiredError();
       }
     }
+    // S3 retrieval can finish after the temporary Glacier restore expires.
+    // Re-read the strongly consistent manifest after fetching bytes and only
+    // release the payload if the same archive pointer is still available.
+    if (manifest.storageClass !== "S3_GLACIER_INSTANT_RETRIEVAL") {
+      const latest = await this.manifests.get({
+        tenantId: manifest.tenantId,
+        identityId: manifest.identityId,
+        recordId: manifest.recordId,
+      });
+      const nowEpoch = Math.floor(this.now().getTime() / 1000);
+      if (!latest ||
+          latest.recordVersion !== manifest.recordVersion ||
+          latest.transitionId !== manifest.transitionId ||
+          latest.archiveRef !== manifest.archiveRef ||
+          latest.digest !== manifest.digest ||
+          latest.storageClass !== manifest.storageClass) {
+        throw new ArchivedRecordConflictError();
+      }
+      if (latest.state !== "AVAILABLE" ||
+          typeof latest.restoreAvailableUntil !== "number" ||
+          latest.restoreAvailableUntil <= nowEpoch) {
+        throw new ArchiveRestoreRequiredError();
+      }
+    }
     return record;
   }
 
