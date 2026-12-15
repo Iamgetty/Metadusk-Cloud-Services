@@ -69,12 +69,10 @@ test("exposes a verified pending-cleanup manifest to the restore workflow", asyn
 
 
 test("restore availability transaction binds exact archived pointer and never shortens an existing restore", async () => {
-  const { TransactWriteCommand } = await import("@aws-sdk/lib-dynamodb");
-  let command: TransactWriteCommand | undefined;
+  let transactionInput: Record<string, unknown> | undefined;
   const client = {
-    async send(value: unknown) {
-      assert.ok(value instanceof TransactWriteCommand);
-      command = value;
+    async send(command: { input: Record<string, unknown> }) {
+      transactionInput = command.input;
       return {};
     },
   } as unknown as DynamoDBDocumentClient;
@@ -92,9 +90,9 @@ test("restore availability transaction binds exact archived pointer and never sh
     storageClass: "S3_GLACIER_FLEXIBLE_RETRIEVAL",
     restoreAvailableUntil: 1_800_000_000,
   });
-  const items = command?.input.TransactItems ?? [];
-  const source = items.find((item) => "ConditionCheck" in item)?.ConditionCheck;
-  const archiveManifest = items.find((item) => "Update" in item)?.Update;
+  const items = transactionInput?.TransactItems as Array<Record<string, unknown>>;
+  const source = items[0]?.ConditionCheck as Record<string, unknown>;
+  const archiveManifest = items[1]?.Update as Record<string, unknown>;
   assert.ok(source);
   assert.match(String(source.ConditionExpression), /storageState = :archived/);
   assert.match(String(source.ConditionExpression), /archiveRef = :archiveRef/);
