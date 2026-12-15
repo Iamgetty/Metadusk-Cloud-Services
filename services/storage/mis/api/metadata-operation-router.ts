@@ -186,14 +186,19 @@ export function createMisMetadataOperationRouter(options: {
       return json(501, { error: "separate_secret_provider_required" });
     }
     const handler = options.registries[group]?.[method];
-    if (typeof handler !== "function") return json(501, { error: "operation_not_implemented" });
+    if (!(group === "system" && method === "health") && typeof handler !== "function") {
+      return json(501, { error: "operation_not_implemented" });
+    }
     const context: MisOperationContext = Object.freeze({
       tenantId: principal.tenantId,
       principalId: principal.servicePrincipalId,
       requestId: createRequestId(),
     });
     try {
-      const result = await handler(...body.args, context);
+      const result = group === "system" && method === "health"
+        ? (await options.readiness(principal) === true ? { status: "ready" } : null)
+        : await handler!(...body.args, context);
+      if (result === null) return json(503, { error: "not_ready" });
       if (containsForbiddenMaterial(result)) return json(502, { error: "invalid_service_response" });
       const serialized = JSON.stringify({ ok: true, tenantId: principal.tenantId, result });
       if (new TextEncoder().encode(serialized).byteLength > MAX_RESPONSE_BYTES) {
