@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 export type MisPrincipal = Readonly<{
   servicePrincipalId: string;
   tenantId: string;
@@ -90,7 +92,7 @@ export function createMisMetadataOperationRouter(options: {
       !options.registries || typeof options.registries !== "object") {
     throw new TypeError("MIS authentication, readiness and metadata registries are required.");
   }
-  const createRequestId = options.createRequestId ?? (() => crypto.randomUUID());
+  const createRequestId = options.createRequestId ?? randomUUID;
 
   return async function handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -120,9 +122,13 @@ export function createMisMetadataOperationRouter(options: {
 
     let principal: MisPrincipal | null;
     try { principal = await options.authenticate(request); } catch { principal = null; }
+    const readOnlyMethods = new Set(["list", "find", "listForIdentity", "membership", "members",
+      "findByAudience", "getConsent", "isTokenRevoked", "listConsents", "getAuthorizationCodeChallenge",
+      "getOidcSession", "getOidcIdentity"]);
+    const requiredScope = readOnlyMethods.has(method) ? "mis:metadata:read" : "mis:metadata:write";
     if (!principal || !TENANT_ID.test(principal.tenantId) ||
         typeof principal.servicePrincipalId !== "string" || !principal.servicePrincipalId ||
-        !Array.isArray(principal.scopes) || !principal.scopes.includes("mis:metadata:write")) {
+        !Array.isArray(principal.scopes) || !principal.scopes.includes(requiredScope)) {
       return json(401, { error: "unauthorized" });
     }
 
