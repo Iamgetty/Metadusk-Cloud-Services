@@ -54,6 +54,13 @@ function json(status: number, body: unknown, extraHeaders: HeadersInit = {}): Re
 
 function containsForbiddenMaterial(value: unknown, depth = 0): boolean {
   if (depth > 12) return true;
+  if (typeof value === "string") {
+    const candidate = value.trim();
+    // Catch common raw bearer/JWT forms even when a caller hides them under
+    // a generic property name. Opaque tokens still require typed schemas.
+    return /^Bearer\\s+\\S{16,}$/i.test(candidate) ||
+      /^[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}$/.test(candidate);
+  }
   if (Array.isArray(value)) return value.some(item => containsForbiddenMaterial(item, depth + 1));
   if (!value || typeof value !== "object") return false;
   for (const [key, child] of Object.entries(value)) {
