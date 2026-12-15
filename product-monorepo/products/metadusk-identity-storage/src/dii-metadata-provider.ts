@@ -219,6 +219,7 @@ export function createDiiMetadataProviderHandler(options: {
     if (SECRET_PROVIDER_ONLY.has(group + "." + method)) {
       return json(501, { ok: false, error: "separate_secret_provider_required" });
     }
+    if (!ready) return json(503, { ok: false, error: "not_ready" });
     const readOnly = new Set(["list", "find", "listForIdentity", "membership", "members", "findByAudience",
       "getConsent", "isTokenRevoked", "listConsents", "getAuthorizationCodeChallenge",
       "getOidcSession", "getOidcIdentity"]);
