@@ -268,3 +268,19 @@ export function createDiiMetadataProviderHandler(options: {
     }
   };
 }
+
+
+/** Compose the provider with its independent verified machine-token issuer. */
+export function createDiiMetadataProvider(options: {
+  verifyToken: TokenVerifier;
+  registries: DiiMetadataRegistries;
+  readiness: (principal: DiiMetadataPrincipal) => Promise<boolean>;
+  createRequestId?: () => string;
+}) {
+  return createDiiMetadataProviderHandler({
+    authenticate: createDiiMetadataAuthenticator(options.verifyToken),
+    registries: options.registries,
+    readiness: options.readiness,
+    ...(options.createRequestId ? { createRequestId: options.createRequestId } : {}),
+  });
+}
