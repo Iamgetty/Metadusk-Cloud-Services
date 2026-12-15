@@ -35,6 +35,12 @@ The open PR #6 branch contains a tenant-scoped record API, JWT/JWKS authenticati
 
 This is implementation code, not proof of a production service. Remaining Programme 1 gaps include the DII/MAS issuer ownership decision and integration, external organisation review workflow, exact historical write-response replay after a later record version supersedes the result, approved usage endpoint and scheduler/inventory, retrieval rate-card approval and customer quote acknowledgement, warm/cold AWS resources and real AWS qualification. Retention/export/deletion, production security and operational qualification remain later programme gates.
 
+### Optional DII metadata provider
+
+A separate DII-to-MIS machine-to-machine boundary is being added in `src/dii-metadata-provider.ts`. It uses a dedicated service-token verifier configuration, verified tenant/principal claims, the DII adapter's `/v1/dii/metadata/{group}/{method}` route and `{ok:true, tenantId, result}` envelope. Each operation must register argument and result validators as well as a handler. Readiness fails closed until every non-secret v1 operation is implemented. Credential-verifier operations remain outside MIS and require a separate secret provider.
+
+The API server accepts an explicitly composed `diiMetadataHandler`; no DII handler registry is configured by default, no endpoint is activated, and no DII service token has been provisioned. See [DII Metadata Provider Contract](contracts/DII-METADATA-PROVIDER-V1.md). This provider boundary is partial implementation, not DII conformance or production qualification.
+
 ## AWS boundary
 
 The existing DynamoDB hot table `mis-identity-records` was inspected read-only on 2026-12-13: ACTIVE in `eu-north-1`, PAY_PER_REQUEST, STANDARD, PK/SK String, deletion protection enabled, PITR enabled for 35 days and zero items. No warm table, dedicated MIS archive bucket or MIS-specific KMS alias was found. See [AWS Environment Baseline](docs/AWS-ENVIRONMENT-BASELINE.md). No AWS resources or policies were changed; real AWS integration and reviewed IaC remain outstanding.
