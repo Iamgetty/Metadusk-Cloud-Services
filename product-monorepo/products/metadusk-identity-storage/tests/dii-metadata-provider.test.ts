@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createDiiMetadataProviderHandler, type DiiMetadataOperationDefinition } from "../src/dii-metadata-provider.js";
+import { createDiiMetadataAuthenticator, createDiiMetadataProviderHandler, type DiiMetadataOperationDefinition } from "../src/dii-metadata-provider.js";
 
 const tenantId = "mdi-conformance-staging";
 const principal = {
@@ -170,4 +170,33 @@ test("rejects tenant spoofing and extra top-level fields", async () => {
     }));
     assert.equal(response.status, 400);
   }
+});
+
+
+test("derives the DII service principal and tenant only from verified token claims", async () => {
+  const authenticate = createDiiMetadataAuthenticator(async token => {
+    assert.equal(token, "verified-service-token");
+    return {
+      sub: "dii-workload-identity",
+      tenant_id: "mdi-conformance-staging",
+      scope: "mis:metadata:read mis:metadata:write",
+    };
+  });
+  const result = await authenticate(new Request("https://mis.example/v1/dii/metadata/applications/find", {
+    headers: { authorization: "Bearer verified-service-token" },
+  }));
+  assert.deepEqual(result, {
+    tenantId: "mdi-conformance-staging",
+    servicePrincipalId: "dii-workload-identity",
+    scopes: ["mis:metadata:read", "mis:metadata:write"],
+  });
+});
+
+test("rejects missing tenant claims and malformed service authorization", async () => {
+  const missingTenant = createDiiMetadataAuthenticator(async () => ({ sub: "service-identity" }));
+  const malformed = createDiiMetadataAuthenticator(async () => { throw new Error("invalid signature"); });
+  assert.equal(await missingTenant(new Request("https://mis.example")), null);
+  assert.equal(await malformed(new Request("https://mis.example", {
+    headers: { authorization: "Bearer bad-token" },
+  })), null);
 });
