@@ -21,6 +21,7 @@ const OPERATION_ALLOWLIST = Object.freeze({
   organisations: ["create", "find", "listForIdentity", "membership", "members", "addMember", "updateRole", "removeMember"],
   serviceIdentities: ["create", "find", "authenticate", "rotate", "revoke", "list", "updateScopes"],
   federation: ["create", "list", "find", "findByAudience", "revoke"],
+  system: ["health", "cleanupExpired"],
   oauthState: [
     "getConsent", "saveConsent", "createPending", "consumePending",
     "createAuthorizationCode", "redeemAuthorizationCode", "recordIssuedToken",
@@ -142,6 +143,7 @@ export function createMisMetadataOperationRouter(options: {
       try {
         if (await options.readiness(principal) !== true) return json(503, { error: "not_ready" });
         return json(200, {
+          ok: true,
           ready: true,
           tenantId: principal.tenantId,
           apiVersion: "1.0.0",
@@ -161,7 +163,7 @@ export function createMisMetadataOperationRouter(options: {
 
     let principal: MisPrincipal | null;
     try { principal = await options.authenticate(request); } catch { principal = null; }
-    const readOnlyMethods = new Set(["list", "find", "listForIdentity", "membership", "members",
+    const readOnlyMethods = new Set(["health", "list", "find", "listForIdentity", "membership", "members",
       "findByAudience", "getConsent", "isTokenRevoked", "listConsents", "getAuthorizationCodeChallenge",
       "getOidcSession", "getOidcIdentity"]);
     const requiredScope = readOnlyMethods.has(method) ? "mis:metadata:read" : "mis:metadata:write";
@@ -174,8 +176,8 @@ export function createMisMetadataOperationRouter(options: {
     let body: unknown;
     try { body = await readBoundedJson(request); }
     catch (error) { return json(error instanceof Error && error.message === "body-too-large" ? 413 : 400, { error: "invalid_request" }); }
-    if (!isRecord(body) || body.tenantId !== principal.tenantId ||
-        !Array.isArray(body.args) || body.args.length > 32 ||
+    if (!isRecord(body) || Object.keys(body).some(key => !["tenantId", "args"].includes(key)) ||
+        body.tenantId !== principal.tenantId || !Array.isArray(body.args) || body.args.length > 32 ||
         containsForbiddenMaterial(body.args)) {
       return json(400, { error: "invalid_request" });
     }
@@ -193,7 +195,7 @@ export function createMisMetadataOperationRouter(options: {
     try {
       const result = await handler(...body.args, context);
       if (containsForbiddenMaterial(result)) return json(502, { error: "invalid_service_response" });
-      const serialized = JSON.stringify({ tenantId: principal.tenantId, result });
+      const serialized = JSON.stringify({ ok: true, tenantId: principal.tenantId, result });
       if (new TextEncoder().encode(serialized).byteLength > MAX_RESPONSE_BYTES) {
         return json(502, { error: "response_too_large" });
       }
