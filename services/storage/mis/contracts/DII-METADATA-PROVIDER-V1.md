@@ -97,3 +97,8 @@ The MCS API implementation intentionally returns `501 separate_secret_provider_r
 These operations must not be implemented by persisting client/service secret verifiers in MIS. DII is defining a separate versioned customer credential secret-store contract for verifier creation, verification, staged rotation, commit/abort and revocation. Until an approved secret provider is integrated, the above operations remain unsupported and full DII metadata-provider parity is unavailable.
 
 The API also rejects secret-bearing request payloads and secret-bearing operation results. The repository applies the same secret exclusion defensively before persistence; a router-only check is not considered sufficient.
+
+
+### Additional transport guard (not a substitute for schemas)
+
+The current router and repository secret scanners reject forbidden field names recursively and now also reject common raw bearer-token and compact JWT string forms, including when hidden under generic metadata fields. This is defense in depth only: opaque tokens cannot be reliably identified from arbitrary strings. Operation-specific argument/result schemas and typed secret boundaries remain mandatory before the API can be considered production-safe or conformant.
