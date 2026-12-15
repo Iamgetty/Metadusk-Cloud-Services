@@ -145,3 +145,24 @@ test("rejects malformed declared content length before reading the body", async 
   }));
   assert.equal(response.status, 413);
 });
+
+
+test("rejects raw bearer and compact JWT strings hidden under generic argument fields", async () => {
+  for (const hiddenValue of [
+    "Bearer " + "x".repeat(48),
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.signaturevalue123",
+  ]) {
+    let called = false;
+    const router = createMisMetadataOperationRouter({
+      authenticate: async () => principal,
+      readiness: async () => true,
+      registries: { applications: { create: async () => { called = true; return { id: "app_00000001" }; } } },
+    });
+    const response = await router(new Request("https://mis.example/v1/metadata/applications/create", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tenantId, args: [{ metadata: hiddenValue }] }),
+    }));
+    assert.equal(response.status, 400);
+    assert.equal(called, false);
+  }
+});
