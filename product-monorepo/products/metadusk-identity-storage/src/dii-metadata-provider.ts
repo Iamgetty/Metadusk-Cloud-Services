@@ -79,8 +79,8 @@ function containsForbiddenMaterial(value: unknown, depth = 0): boolean {
   if (depth > 12) return true;
   if (typeof value === "string") {
     const candidate = value.trim();
-    return /^Bearer\\s+\\S{16,}$/i.test(candidate) ||
-      /^[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}$/.test(candidate);
+    return /^Bearer\s+\S{16,}$/i.test(candidate) ||
+      /^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$/.test(candidate);
   }
   if (Array.isArray(value)) return value.some(item => containsForbiddenMaterial(item, depth + 1));
   if (!isRecord(value)) return false;
@@ -90,10 +90,10 @@ function containsForbiddenMaterial(value: unknown, depth = 0): boolean {
 
 async function readBoundedJson(request: Request): Promise<unknown> {
   const declared = request.headers.get("content-length");
-  if (declared && (!/^\\d+$/.test(declared) || Number(declared) > MAX_BODY_BYTES)) {
+  if (declared && (!/^\d+$/.test(declared) || Number(declared) > MAX_BODY_BYTES)) {
     throw new Error("body-too-large");
   }
-  if (!/^application\\/json(?:\\s*;|$)/i.test(request.headers.get("content-type") ?? "")) {
+  if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get("content-type") ?? "")) {
     throw new Error("invalid-content-type");
   }
   if (!request.body) throw new Error("empty-body");
@@ -151,7 +151,7 @@ function completeRegistry(registries: DiiMetadataRegistries): boolean {
 export function createDiiMetadataAuthenticator(verifyToken: TokenVerifier) {
   if (typeof verifyToken !== "function") throw new TypeError("A DII service-token verifier is required.");
   return async function authenticate(request: Request): Promise<DiiMetadataPrincipal | null> {
-    const match = request.headers.get("authorization")?.match(/^Bearer\\s+([^\\s]+)$/i);
+    const match = request.headers.get("authorization")?.match(/^Bearer\s+([^\s]+)$/i);
     if (!match?.[1]) return null;
     try {
       const claims = await verifyToken(match[1]);
@@ -160,7 +160,7 @@ export function createDiiMetadataAuthenticator(verifyToken: TokenVerifier) {
       const rawScopes = claims.scope ?? claims.scp;
       const scopes = Array.isArray(rawScopes)
         ? rawScopes.filter((scope): scope is string => typeof scope === "string")
-        : typeof rawScopes === "string" ? rawScopes.split(/\\s+/).filter(Boolean) : [];
+        : typeof rawScopes === "string" ? rawScopes.split(/\s+/).filter(Boolean) : [];
       if (!TENANT_ID.test(tenantId) || !servicePrincipalId || servicePrincipalId.length > 128) return null;
       return Object.freeze({ tenantId, servicePrincipalId, scopes });
     } catch {
@@ -190,7 +190,7 @@ export function createDiiMetadataProviderHandler(options: {
   return async function handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const readyPath = url.pathname === "/health/ready" && request.method === "GET";
-    const match = /^\\/v1\\/dii\\/metadata\\/([A-Za-z][A-Za-z0-9]*)\\/([A-Za-z][A-Za-z0-9]*)$/.exec(url.pathname);
+    const match = /^\/v1\/dii\/metadata\/([A-Za-z][A-Za-z0-9]*)\/([A-Za-z][A-Za-z0-9]*)$/.exec(url.pathname);
     if (!readyPath && (request.method !== "POST" || !match)) return json(404, { error: "not_found" });
 
     let principal: DiiMetadataPrincipal | null;
