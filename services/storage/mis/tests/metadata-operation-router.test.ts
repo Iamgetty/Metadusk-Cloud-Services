@@ -1,0 +1,79 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createMisMetadataOperationRouter } from "../api/metadata-operation-router.js";
+
+const tenantId = `tnt_${"a".repeat(32)}`;
+const principal = { servicePrincipalId: "svc_conformance_001", tenantId, scopes: ["mis:metadata:read", "mis:metadata:write"] };
+
+test("binds tenant identity to authenticated service principal, not request body", async () => {
+  let received: unknown[] = [];
+  const router = createMisMetadataOperationRouter({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: { applications: { find: async (...args: unknown[]) => { received = args; return { id: "app_00000001" }; } } },
+    createRequestId: () => "request_00000001",
+  });
+  const response = await router(new Request("https://mis.example/v1/metadata/applications/find", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tenantId, args: ["app_00000001"] }),
+  }));
+  assert.equal(response.status, 200);
+  assert.equal((await response.json() as { tenantId: string }).tenantId, tenantId);
+  assert.equal((received[1] as { tenantId: string }).tenantId, tenantId);
+  assert.equal((received[1] as { principalId: string }).principalId, principal.servicePrincipalId);
+});
+
+test("rejects body tenant spoofing before calling an operation", async () => {
+  let called = false;
+  const router = createMisMetadataOperationRouter({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: { applications: { find: async () => { called = true; return null; } } },
+  });
+  const response = await router(new Request("https://mis.example/v1/metadata/applications/find", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tenantId: "tnt_" + "b".repeat(32), args: ["app_00000001"] }),
+  }));
+  assert.equal(response.status, 400);
+  assert.equal(called, false);
+});
+
+test("rejects credential and secret material recursively", async () => {
+  let called = false;
+  const router = createMisMetadataOperationRouter({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: { applications: { create: async () => { called = true; return {}; } } },
+  });
+  const response = await router(new Request("https://mis.example/v1/metadata/applications/create", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tenantId, args: [{ display: { passwordHash: "never-store" } }] }),
+  }));
+  assert.equal(response.status, 400);
+  assert.equal(called, false);
+});
+
+test("returns not implemented rather than pretending unsupported operations succeeded", async () => {
+  const router = createMisMetadataOperationRouter({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: { applications: {} },
+  });
+  const response = await router(new Request("https://mis.example/v1/metadata/applications/find", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tenantId, args: ["app_00000001"] }),
+  }));
+  assert.equal(response.status, 501);
+});
+
+test("enforces bounded JSON streaming and content type", async () => {
+  const router = createMisMetadataOperationRouter({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: { applications: { find: async () => null } },
+  });
+  const response = await router(new Request("https://mis.example/v1/metadata/applications/find", {
+    method: "POST", headers: { "content-type": "text/plain" }, body: "{}",
+  }));
+  assert.equal(response.status, 400);
+});
