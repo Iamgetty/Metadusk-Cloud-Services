@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
+import { Readable } from "node:stream";
 import { authenticateBearer, AuthenticationError, createJwtVerifier, type TokenVerifier } from "./auth.js";
 import { IdentityRecordService, RecordNotFoundError, VersionConflictError } from "./identity-record-service.js";
 import { RecordTransitionInProgressError, StorageQuotaExceededError } from "./dynamodb-identity-record-repository.js";
@@ -114,6 +115,8 @@ export function createMisApiServer(options: {
   usage?: Pick<UsageMeteringService, "admitRequest">;
   restoreService?: Pick<StorageRestoreService, "requestRestore" | "getRestoreStatus">;
   rateLimiter?: TenantRateLimiter;
+  /** Optional separately authenticated DII service-principal API handler. */
+  diiMetadataHandler?: (request: Request) => Promise<Response>;
 }): Server {
   const windows = new Map<string, { start: number; count: number }>();
   const audit: AuditWriter = options.audit ?? (async (event) => {
@@ -170,6 +173,31 @@ export function createMisApiServer(options: {
           writeJson(response, 429, { error: "rate_limited", requestId: id });
           return;
         }
+      }
+
+      const requestPath = new URL(request.url ?? "/", "http://mis.internal").pathname;
+      if (options.diiMetadataHandler &&
+          (requestPath.startsWith("/v1/dii/metadata/") || requestPath === "/health/ready")) {
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(request.headers)) {
+          if (typeof value === "string") headers.set(name, value);
+          else if (Array.isArray(value)) headers.set(name, value.join(", "));
+        }
+        const init: RequestInit & { duplex?: "half" } = {
+          method: request.method ?? "GET",
+          headers,
+        };
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          init.body = Readable.toWeb(request) as ReadableStream<Uint8Array>;
+          init.duplex = "half";
+        }
+        const webRequest = new Request(new URL(request.url ?? "/", "http://mis.internal"), init);
+        const webResponse = await options.diiMetadataHandler(webRequest);
+        const responseHeaders: Record<string, string> = {};
+        webResponse.headers.forEach((value, name) => { responseHeaders[name] = value; });
+        response.writeHead(webResponse.status, responseHeaders);
+        response.end(Buffer.from(await webResponse.arrayBuffer()));
+        return;
       }
 
       context = await authenticateBearer(request.headers.authorization, options.verifyToken);
