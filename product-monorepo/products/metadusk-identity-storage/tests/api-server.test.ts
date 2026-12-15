@@ -470,3 +470,41 @@ test("HTTP API permits safe GET retries after duplicate usage admission", async 
   assert.deepEqual(await retry.json(), await first.json());
   assert.equal(admissions, 2);
 });
+
+
+test("API server mounts the separately authenticated DII metadata handler", async (t) => {
+  let receivedPath = "";
+  let receivedBody: unknown;
+  const server = createMisApiServer({
+    service: new IdentityRecordService(new TestRepository()),
+    verifyToken: async () => { throw new Error("customer JWT verifier must not handle DII service traffic"); },
+    diiMetadataHandler: async (request) => {
+      receivedPath = new URL(request.url).pathname;
+      receivedBody = await request.json();
+      return new Response(JSON.stringify({ ok: true, tenantId: "mdi-conformance-staging", result: { id: "app_00000001" } }), {
+        status: 200,
+        headers: { "content-type": "application/json", "cache-control": "no-store" },
+      });
+    },
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const address = server.address() as AddressInfo;
+  const response = await fetch(`http://127.0.0.1:${address.port}/v1/dii/metadata/applications/find`, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer dii-service-token",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ tenantId: "mdi-conformance-staging", args: ["app_00000001"] }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(receivedPath, "/v1/dii/metadata/applications/find");
+  assert.deepEqual(receivedBody, { tenantId: "mdi-conformance-staging", args: ["app_00000001"] });
+  assert.deepEqual(await response.json(), {
+    ok: true,
+    tenantId: "mdi-conformance-staging",
+    result: { id: "app_00000001" },
+  });
+});
