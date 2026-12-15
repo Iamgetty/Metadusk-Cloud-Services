@@ -113,3 +113,15 @@ test("accepts reserved DII conformance tenant identifiers as tenant partitions",
   assert.equal(await repository.get(diiTenant, "identity", "identity_00000001"), null);
   assert.equal(key?.PK, "TENANT#mdi-conformance-mis-isolated");
 });
+
+
+test("accepts DII external identity identifiers with tenant-bound subject separators", async () => {
+  const identityId = "mdi_ext_bWRpLWNvbmZvcm1hdGlvbg.c3ludGhldGljLXVzZXI";
+  const client = { async send(command: unknown) {
+    if (!(command instanceof GetCommand)) throw new Error("Unexpected command");
+    assert.equal(command.input.Key?.SK, "IDENTITY#" + identityId);
+    return {};
+  } } as unknown as DynamoDBDocumentClient;
+  const repository = new DynamoDbMisMetadataRepository(client, "mis-identity-records");
+  assert.equal(await repository.get("mdi-conformance-test", "identity", identityId), null);
+});
