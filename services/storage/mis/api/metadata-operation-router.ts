@@ -1,0 +1,164 @@
+export type MisPrincipal = Readonly<{
+  servicePrincipalId: string;
+  tenantId: string;
+  scopes: readonly string[];
+}>;
+
+export type MisOperationContext = Readonly<{
+  tenantId: string;
+  principalId: string;
+  requestId: string;
+}>;
+
+export type MisOperationHandler = (...args: readonly unknown[]) => Promise<unknown>;
+
+export type MisMetadataRegistries = Readonly<Record<string, Readonly<Record<string, MisOperationHandler>>>>;
+
+const OPERATION_ALLOWLIST = Object.freeze({
+  applications: ["create", "list", "find", "authenticate", "rotate", "revoke", "updateScopes"],
+  organisations: ["create", "find", "listForIdentity", "membership", "members", "addMember", "updateRole", "removeMember"],
+  serviceIdentities: ["create", "find", "authenticate", "rotate", "revoke", "list", "updateScopes"],
+  federation: ["create", "list", "find", "findByAudience", "revoke"],
+  oauthState: [
+    "getConsent", "saveConsent", "createPending", "consumePending",
+    "createAuthorizationCode", "redeemAuthorizationCode", "recordIssuedToken",
+    "isTokenRevoked", "revokeToken", "revokeConsent", "getAuthorizationCodeChallenge",
+    "createRefreshToken", "rotateRefreshToken", "revokeRefreshToken", "listConsents",
+    "saveOidcLoginState", "consumeOidcLoginState", "saveOidcSession",
+    "getOidcSession", "deleteOidcSession", "saveOidcIdentity", "getOidcIdentity",
+  ],
+} as const);
+
+const FORBIDDEN_KEY = /(?:password|passwd|secret|verifier|credentialhash|mfa|totp|recovery|privatekey|private_key|access.?token|refresh.?token|session.?cookie|authorization)/i;
+const TENANT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const MAX_BODY_BYTES = 64 * 1024;
+const MAX_RESPONSE_BYTES = 512 * 1024;
+
+function json(status: number, body: unknown, extraHeaders: HeadersInit = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      ...extraHeaders,
+    },
+  });
+}
+
+function containsForbiddenMaterial(value: unknown, depth = 0): boolean {
+  if (depth > 12) return true;
+  if (Array.isArray(value)) return value.some(item => containsForbiddenMaterial(item, depth + 1));
+  if (!value || typeof value !== "object") return false;
+  for (const [key, child] of Object.entries(value)) {
+    if (FORBIDDEN_KEY.test(key) || containsForbiddenMaterial(child, depth + 1)) return true;
+  }
+  return false;
+}
+
+async function readBoundedJson(request: Request): Promise<unknown> {
+  const declared = request.headers.get("content-length");
+  if (declared && (!/^\d+$/.test(declared) || Number(declared) > MAX_BODY_BYTES)) {
+    throw new Error("body-too-large");
+  }
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.byteLength > MAX_BODY_BYTES) throw new Error("body-too-large");
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+/**
+ * MIS v1 Fetch-compatible API boundary. Authentication is delegated to the
+ * configured service-principal verifier; tenant identity comes only from its
+ * verified result. Operation handlers must be backed by the MIS repository.
+ */
+export function createMisMetadataOperationRouter(options: {
+  authenticate: (request: Request) => Promise<MisPrincipal | null>;
+  registries: MisMetadataRegistries;
+  readiness: (principal: MisPrincipal) => Promise<boolean>;
+  createRequestId?: () => string;
+}) {
+  if (typeof options?.authenticate !== "function" ||
+      typeof options?.readiness !== "function" ||
+      !options.registries || typeof options.registries !== "object") {
+    throw new TypeError("MIS authentication, readiness and metadata registries are required.");
+  }
+  const createRequestId = options.createRequestId ?? (() => crypto.randomUUID());
+
+  return async function handle(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === "/health/ready" && request.method === "GET") {
+      let principal: MisPrincipal | null;
+      try { principal = await options.authenticate(request); } catch { principal = null; }
+      if (!principal || !TENANT_ID.test(principal.tenantId)) return json(401, { error: "unauthorized" });
+      try {
+        if (await options.readiness(principal) !== true) return json(503, { error: "not_ready" });
+        return json(200, {
+          ready: true,
+          tenantId: principal.tenantId,
+          apiVersion: "1.0.0",
+          storageProvider: "dynamodb",
+          contractVersions: { diiMetadata: "1.1.0", diiOauthState: "1.2.0" },
+        });
+      } catch {
+        return json(503, { error: "not_ready" });
+      }
+    }
+
+    const match = /^\/v1\/metadata\/([A-Za-z][A-Za-z0-9]*)\/([A-Za-z][A-Za-z0-9]*)$/.exec(url.pathname);
+    if (request.method !== "POST" || !match) return json(404, { error: "not_found" });
+    const [, group, method] = match;
+    const allowed = (OPERATION_ALLOWLIST as Record<string, readonly string[]>)[group];
+    if (!allowed?.includes(method)) return json(404, { error: "not_found" });
+
+    let principal: MisPrincipal | null;
+    try { principal = await options.authenticate(request); } catch { principal = null; }
+    if (!principal || !TENANT_ID.test(principal.tenantId) ||
+        typeof principal.servicePrincipalId !== "string" || !principal.servicePrincipalId ||
+        !Array.isArray(principal.scopes) || !principal.scopes.includes("mis:metadata:write")) {
+      return json(401, { error: "unauthorized" });
+    }
+
+    let body: unknown;
+    try { body = await readBoundedJson(request); }
+    catch (error) { return json(error instanceof Error && error.message === "body-too-large" ? 413 : 400, { error: "invalid_request" }); }
+    if (!isRecord(body) || body.tenantId !== principal.tenantId ||
+        !Array.isArray(body.args) || body.args.length > 32 ||
+        containsForbiddenMaterial(body.args)) {
+      return json(400, { error: "invalid_request" });
+    }
+
+    const handler = options.registries[group]?.[method];
+    if (typeof handler !== "function") return json(501, { error: "operation_not_implemented" });
+    const context: MisOperationContext = Object.freeze({
+      tenantId: principal.tenantId,
+      principalId: principal.servicePrincipalId,
+      requestId: createRequestId(),
+    });
+    try {
+      const result = await handler(...body.args, context);
+      const serialized = JSON.stringify({ tenantId: principal.tenantId, result });
+      if (new TextEncoder().encode(serialized).byteLength > MAX_RESPONSE_BYTES) {
+        return json(502, { error: "response_too_large" });
+      }
+      return new Response(serialized, {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-request-id": context.requestId,
+        },
+      });
+    } catch {
+      return json(409, { error: "operation_failed" });
+    }
+  };
+}
