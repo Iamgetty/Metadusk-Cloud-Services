@@ -1,4 +1,5 @@
 import {
+  DescribeTableCommand,
   GetCommand,
   PutCommand,
   QueryCommand,
@@ -70,14 +71,11 @@ export class DynamoDbMisMetadataRepository {
 
   async healthCheck(): Promise<boolean> {
     try {
-      await this.client.send(new QueryCommand({
-        TableName: this.tableName,
-        KeyConditionExpression: "PK = :pk",
-        ExpressionAttributeValues: { ":pk": "MIS#HEALTH" },
-        Limit: 1,
-        ConsistentRead: true,
-      }));
-      return true;
+      const result = await this.client.send(new DescribeTableCommand({ TableName: this.tableName }));
+      return result.Table?.TableStatus === "ACTIVE" &&
+        Array.isArray(result.Table.KeySchema) &&
+        result.Table.KeySchema.some(key => key.AttributeName === "PK" && key.KeyType === "HASH") &&
+        result.Table.KeySchema.some(key => key.AttributeName === "SK" && key.KeyType === "RANGE");
     } catch {
       return false;
     }
