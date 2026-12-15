@@ -1,5 +1,5 @@
+import { DescribeTableCommand } from "@aws-sdk/client-dynamodb";
 import {
-  DescribeTableCommand,
   GetCommand,
   PutCommand,
   QueryCommand,
