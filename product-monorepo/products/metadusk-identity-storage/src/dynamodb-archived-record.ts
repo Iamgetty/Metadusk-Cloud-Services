@@ -89,10 +89,15 @@ export class DynamoDbArchivedRecordRepository {
       return "CONFLICT";
     }
     const timestamp = this.now().toISOString();
+    const nowEpoch = Math.floor(this.now().getTime() / 1000);
     const key = {
       PK: "TENANT#" + manifest.tenantId + "#IDENTITY#" + manifest.identityId,
       SK: "RECORD#" + manifest.recordId,
     };
+    const coldRestore = manifest.storageClass !== "S3_GLACIER_INSTANT_RETRIEVAL";
+    const manifestStateCondition = coldRestore
+      ? "#state = :available AND restoreAvailableUntil > :nowEpoch"
+      : "#state IN (:archived, :available)";
     try {
       await this.client.send(new TransactWriteCommand({
         TransactItems: [
@@ -101,7 +106,7 @@ export class DynamoDbArchivedRecordRepository {
               TableName: this.tableName,
               Key: key,
               UpdateExpression: "SET #data = :data, storageState = :hot, rehydratedFromArchiveTransitionId = :transitionId, rehydratedAt = :now REMOVE archiveRef, archiveDigest, archiveTransitionId, archiveStorageClass, archiveMarkedAt",
-              ConditionExpression: "#version = :version AND storageState = :archived AND archiveTransitionId = :transitionId AND archiveDigest = :digest",
+              ConditionExpression: "#version = :version AND storageState = :archived AND archiveTransitionId = :transitionId AND archiveDigest = :digest AND archiveRef = :archiveRef AND archiveStorageClass = :storageClass",
               ExpressionAttributeNames: { "#data": "data", "#version": "version" },
               ExpressionAttributeValues: {
                 ":data": record.data,
@@ -110,6 +115,8 @@ export class DynamoDbArchivedRecordRepository {
                 ":version": manifest.recordVersion,
                 ":transitionId": manifest.transitionId,
                 ":digest": manifest.digest,
+                ":archiveRef": manifest.archiveRef,
+                ":storageClass": manifest.storageClass,
                 ":now": timestamp,
               },
             },
@@ -122,17 +129,20 @@ export class DynamoDbArchivedRecordRepository {
                 SK: "LIFECYCLE_ARCHIVE#IDENTITY#" + manifest.identityId + "#RECORD#" + manifest.recordId,
               },
               UpdateExpression: "SET #state = :rehydrated, rehydratedAt = :now",
-              ConditionExpression: "entityType = :manifestType AND transitionId = :transitionId AND recordVersion = :version AND digest = :digest AND #state IN (:archived, :available)",
+              ConditionExpression: "entityType = :manifestType AND transitionId = :transitionId AND recordVersion = :version AND digest = :digest AND archiveRef = :archiveRef AND storageClass = :storageClass AND " + manifestStateCondition,
               ExpressionAttributeNames: { "#state": "state" },
               ExpressionAttributeValues: {
                 ":manifestType": "MIS_ARCHIVE_MANIFEST",
                 ":transitionId": manifest.transitionId,
                 ":version": manifest.recordVersion,
                 ":digest": manifest.digest,
+                ":archiveRef": manifest.archiveRef,
+                ":storageClass": manifest.storageClass,
                 ":archived": "ARCHIVED",
                 ":available": "AVAILABLE",
                 ":rehydrated": "REHYDRATED",
                 ":now": timestamp,
+                ...(coldRestore ? { ":nowEpoch": nowEpoch } : {}),
               },
             },
           },
