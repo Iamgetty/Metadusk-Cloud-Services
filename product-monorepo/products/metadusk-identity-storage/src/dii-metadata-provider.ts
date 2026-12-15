@@ -208,7 +208,9 @@ export function createDiiMetadataProviderHandler(options: {
         : json(503, { ok: false, error: "not_ready" });
     }
 
-    const [, group, method] = match!;
+    const group = match?.[1];
+    const method = match?.[2];
+    if (!group || !method) return json(404, { error: "not_found" });
     if (group === "system" && method === "health") {
       return ready
         ? json(200, { ok: true, tenantId: principal.tenantId, result: { status: "ready" } })
