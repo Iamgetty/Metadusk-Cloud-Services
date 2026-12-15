@@ -33,7 +33,7 @@ jobs:
             @aws-sdk/client-dynamodb @aws-sdk/lib-dynamodb
       - name: Type-check MIS service and tests
         run: |
-          npx tsc --noEmit --strict --skipLibCheck --esModuleInterop \
+          npx tsc --noEmit --strict --skipLibCheck --esModuleInterop --types node \
             --target ES2022 --module NodeNext --moduleResolution NodeNext \
             services/storage/mis/api/metadata-operation-router.ts \
             services/storage/mis/api/dynamodb-metadata-repository.ts \
