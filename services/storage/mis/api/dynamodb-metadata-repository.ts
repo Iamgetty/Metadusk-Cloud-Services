@@ -31,7 +31,7 @@ export type MisAuditReceipt = Readonly<{
   digest: string;
 }>;
 
-const TENANT = /^tnt_[A-Za-z0-9_-]{16,80}$/;
+const TENANT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const ID = /^[A-Za-z0-9_-]{8,128}$/;
 const TYPE = /^[a-z][a-zA-Z0-9_-]{1,63}$/;
 
