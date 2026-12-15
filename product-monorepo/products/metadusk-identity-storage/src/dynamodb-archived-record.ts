@@ -67,14 +67,6 @@ export class DynamoDbArchivedRecordRepository {
 
   async readRecord(pointer: Record<string, unknown>): Promise<LifecycleRecord> {
     const { manifest, record } = await this.loadVerified(pointer);
-    if (manifest.storageClass !== "S3_GLACIER_INSTANT_RETRIEVAL") {
-      const nowEpoch = Math.floor(this.now().getTime() / 1000);
-      if (manifest.state !== "AVAILABLE" ||
-          typeof manifest.restoreAvailableUntil !== "number" ||
-          manifest.restoreAvailableUntil <= nowEpoch) {
-        throw new ArchiveRestoreRequiredError();
-      }
-    }
     // S3 retrieval can finish after the temporary Glacier restore expires.
     // Re-read the strongly consistent manifest after fetching bytes and only
     // release the payload if the same archive pointer is still available.
