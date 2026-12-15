@@ -1,0 +1,43 @@
+name: MIS service validation
+
+on:
+  pull_request:
+    paths:
+      - "services/storage/mis/**"
+      - ".github/workflows/mis-validation.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "services/storage/mis/**"
+      - ".github/workflows/mis-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  mis-typecheck-and-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install isolated MIS validation dependencies
+        run: |
+          npm install --no-save --no-package-lock \
+            typescript tsx @types/node \
+            @aws-sdk/client-dynamodb @aws-sdk/lib-dynamodb
+      - name: Type-check MIS service and tests
+        run: |
+          npx tsc --noEmit --strict --skipLibCheck \
+            --target ES2022 --module NodeNext --moduleResolution NodeNext \
+            services/storage/mis/api/metadata-operation-router.ts \
+            services/storage/mis/api/dynamodb-metadata-repository.ts \
+            services/storage/mis/tests/metadata-operation-router.test.ts \
+            services/storage/mis/tests/dynamodb-metadata-repository.test.ts
+      - name: Run MIS service tests
+        run: npx tsx --test services/storage/mis/tests/*.test.ts
