@@ -125,3 +125,31 @@ test("accepts DII external identity identifiers with tenant-bound subject separa
   const repository = new DynamoDbMisMetadataRepository(client, "mis-identity-records");
   assert.equal(await repository.get("mdi-conformance-test", "identity", identityId), null);
 });
+
+
+test("rejects a pagination cursor from another tenant or record group", async () => {
+  let called = false;
+  const client = { async send() { called = true; return {}; } } as unknown as DynamoDBDocumentClient;
+  const repository = new DynamoDbMisMetadataRepository(client, "mis-identity-records");
+  await assert.rejects(() => repository.list(tenantId, "identity", 10, {
+    PK: "TENANT#tnt_" + "b".repeat(32), SK: "IDENTITY#identity_00000001",
+  }), /cursor is not bound/);
+  await assert.rejects(() => repository.list(tenantId, "identity", 10, {
+    PK: "TENANT#" + tenantId, SK: "APPLICATION#app_00000001",
+  }), /cursor is not bound/);
+  assert.equal(called, false);
+});
+
+test("repository rejects secret-bearing metadata even when router is bypassed", async () => {
+  let called = false;
+  const client = { async send() {
+    called = true;
+    if (called) return {};
+  } } as unknown as DynamoDBDocumentClient;
+  const repository = new DynamoDbMisMetadataRepository(client, "mis-identity-records");
+  await assert.rejects(() => repository.putVersioned({
+    tenantId, recordType: "identity", recordId: "identity_00000001",
+    expectedVersion: null, payload: { nested: { recoverySecret: "forbidden" } },
+  }), /must not contain authentication secrets/);
+  assert.equal(called, false);
+});
