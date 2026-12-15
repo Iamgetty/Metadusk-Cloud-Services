@@ -77,3 +77,41 @@ test("enforces bounded JSON streaming and content type", async () => {
   }));
   assert.equal(response.status, 400);
 });
+
+
+test("does not expose application or service-identity verifier operations through MIS", async () => {
+  let called = false;
+  const router = createMisMetadataOperationRouter({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: {
+      applications: { authenticate: async () => { called = true; return true; } },
+      serviceIdentities: { rotate: async () => { called = true; return {}; } },
+    },
+  });
+  for (const route of [
+    "/v1/metadata/applications/authenticate",
+    "/v1/metadata/serviceIdentities/rotate",
+  ]) {
+    const response = await router(new Request("https://mis.example" + route, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tenantId, args: ["synthetic-id"] }),
+    }));
+    assert.equal(response.status, 501);
+  }
+  assert.equal(called, false);
+});
+
+test("rejects secret-bearing service results instead of returning them to clients", async () => {
+  const router = createMisMetadataOperationRouter({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: { applications: { find: async () => ({ clientSecret: "must-not-escape" }) } },
+  });
+  const response = await router(new Request("https://mis.example/v1/metadata/applications/find", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tenantId, args: ["app_00000001"] }),
+  }));
+  assert.equal(response.status, 502);
+  assert.equal(JSON.stringify(await response.json()).includes("must-not-escape"), false);
+});
