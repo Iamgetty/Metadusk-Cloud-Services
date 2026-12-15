@@ -66,3 +66,44 @@ test("exposes a verified pending-cleanup manifest to the restore workflow", asyn
   const h = repositoryFor({ ...manifest, state: "ARCHIVE_PENDING_CLEANUP" });
   assert.equal((await h.repository.get(input))?.state, "ARCHIVE_PENDING_CLEANUP");
 });
+
+
+test("restore availability transaction binds exact archived pointer and never shortens an existing restore", async () => {
+  const { TransactWriteCommand } = await import("@aws-sdk/lib-dynamodb");
+  let command: TransactWriteCommand | undefined;
+  const client = {
+    async send(value: unknown) {
+      assert.ok(value instanceof TransactWriteCommand);
+      command = value;
+      return {};
+    },
+  } as unknown as DynamoDBDocumentClient;
+  const repository = new DynamoDbArchiveManifestRepository(
+    client,
+    "mis-table",
+    () => new Date("2026-12-13T00:00:00.000Z"),
+  );
+  await repository.markRestoreAvailable({
+    ...input,
+    recordVersion: 4,
+    transitionId: manifest.transitionId,
+    archiveRef: manifest.archiveRef,
+    digest: manifest.digest,
+    storageClass: "S3_GLACIER_FLEXIBLE_RETRIEVAL",
+    restoreAvailableUntil: 1_800_000_000,
+  });
+  const items = command?.input.TransactItems ?? [];
+  const source = items.find((item) => "ConditionCheck" in item)?.ConditionCheck;
+  const archiveManifest = items.find((item) => "Update" in item)?.Update;
+  assert.ok(source);
+  assert.match(String(source.ConditionExpression), /storageState = :archived/);
+  assert.match(String(source.ConditionExpression), /archiveRef = :archiveRef/);
+  assert.match(String(source.ConditionExpression), /archiveDigest = :digest/);
+  assert.match(String(source.ConditionExpression), /archiveStorageClass = :storageClass/);
+  assert.ok(archiveManifest);
+  assert.match(String(archiveManifest.ConditionExpression), /archiveRef = :archiveRef/);
+  assert.match(String(archiveManifest.ConditionExpression), /digest = :digest/);
+  assert.match(String(archiveManifest.ConditionExpression), /storageClass = :storageClass/);
+  assert.doesNotMatch(String(archiveManifest.ConditionExpression), /:pending/);
+  assert.match(String(archiveManifest.ConditionExpression), /restoreAvailableUntil <= :until/);
+});
