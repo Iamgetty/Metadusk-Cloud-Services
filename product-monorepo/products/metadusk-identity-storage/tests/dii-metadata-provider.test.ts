@@ -229,3 +229,18 @@ test("rejects missing tenant claims and malformed service authorization", async 
     headers: { authorization: "Bearer bad-token" },
   })), null);
 });
+
+
+test("rejects unknown system operations instead of treating them as registered", async () => {
+  const handler = createDiiMetadataProviderHandler({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: completeRegistry(),
+  });
+  const response = await handler(new Request("https://mis.example/v1/dii/metadata/system/unknown", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tenantId, args: [] }),
+  }));
+  assert.equal(response.status, 404);
+});
