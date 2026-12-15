@@ -99,3 +99,17 @@ test("rejects invalid tenant and arbitrary record identifiers before database ac
   await assert.rejects(() => repository.get(tenantId, "identity", "../other-tenant"));
   assert.equal(called, false);
 });
+
+
+test("accepts reserved DII conformance tenant identifiers as tenant partitions", async () => {
+  const diiTenant = "mdi-conformance-mis-isolated";
+  let key: Record<string, unknown> | undefined;
+  const client = { async send(command: unknown) {
+    if (!(command instanceof GetCommand)) throw new Error("Unexpected command");
+    key = command.input.Key as Record<string, unknown>;
+    return {};
+  } } as unknown as DynamoDBDocumentClient;
+  const repository = new DynamoDbMisMetadataRepository(client, "mis-identity-records");
+  assert.equal(await repository.get(diiTenant, "identity", "identity_00000001"), null);
+  assert.equal(key?.PK, "TENANT#mdi-conformance-mis-isolated");
+});
