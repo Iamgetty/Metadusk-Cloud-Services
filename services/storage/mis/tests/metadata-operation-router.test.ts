@@ -115,3 +115,33 @@ test("rejects secret-bearing service results instead of returning them to client
   assert.equal(response.status, 502);
   assert.equal(JSON.stringify(await response.json()).includes("must-not-escape"), false);
 });
+
+
+test("accepts application/json with a UTF-8 charset parameter", async () => {
+  const router = createMisMetadataOperationRouter({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: { applications: { find: async () => ({ id: "app_00000002" }) } },
+  });
+  const response = await router(new Request("https://mis.example/v1/metadata/applications/find", {
+    method: "POST",
+    headers: { "content-type": "application/json; charset=utf-8" },
+    body: JSON.stringify({ tenantId, args: ["app_00000002"] }),
+  }));
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json() as { result: unknown }).result, { id: "app_00000002" });
+});
+
+test("rejects malformed declared content length before reading the body", async () => {
+  const router = createMisMetadataOperationRouter({
+    authenticate: async () => principal,
+    readiness: async () => true,
+    registries: { applications: { find: async () => null } },
+  });
+  const response = await router(new Request("https://mis.example/v1/metadata/applications/find", {
+    method: "POST",
+    headers: { "content-type": "application/json", "content-length": "not-a-number" },
+    body: JSON.stringify({ tenantId, args: ["app_00000001"] }),
+  }));
+  assert.equal(response.status, 413);
+});
