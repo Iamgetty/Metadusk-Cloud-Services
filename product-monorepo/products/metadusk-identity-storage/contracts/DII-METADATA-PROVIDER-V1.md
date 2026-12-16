@@ -7,7 +7,7 @@
 
 ## 1. Responsibility boundary
 
-DII remains the identity authority and owns identity policy, proofing, authentication, credential issuance, MFA and recovery decisions. MIS stores only tenant-scoped non-secret metadata and state. MIS is optional and must not become a prerequisite for DII standalone or customer-owned storage choices.
+DII owns identity authority, identity records and lifecycle, proofing, identity policy and authorization. MAS owns authentication mechanisms, authenticators, authentication sessions and token services. DII supplies the approved application-to-tenant/scope authorization binding to MAS through a versioned hand-off; MAS authenticates the machine application and issues the short-lived service token that MIS verifies. MIS stores only tenant-scoped non-secret metadata and state. MIS is a required qualified selectable option in the DII launch release, but remains optional per customer and must not become a prerequisite for DII standalone or customer-owned storage choices.
 
 MIS must not store passwords/password hashes, MFA or recovery secrets, private signing keys, raw bearer tokens, OAuth access/refresh tokens, session cookies or equivalent credential verifiers. Four verifier operations remain explicitly outside MIS and return `501 separate_secret_provider_required`:
 
