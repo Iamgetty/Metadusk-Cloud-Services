@@ -129,3 +129,29 @@ export async function authenticateMcsBearer(
     throw new AuthenticationError();
   }
 }
+
+
+/**
+ * Independent verifier for DII-to-MIS service-principal tokens. Customer JWT
+ * settings are intentionally not reused for this machine-to-machine boundary.
+ */
+export function createDiiServiceTokenVerifier(options: { readonly jwksCooldownDuration?: number } = {}): TokenVerifier {
+  const jwksUrl = new URL(requiredEnv("MIS_DII_SERVICE_JWKS_URL"));
+  if (jwksUrl.protocol !== "https:") throw new Error("MIS_DII_SERVICE_JWKS_URL must use HTTPS.");
+  const issuer = requiredEnv("MIS_DII_SERVICE_JWT_ISSUER");
+  const audience = requiredEnv("MIS_DII_SERVICE_JWT_AUDIENCE");
+  const cooldownDuration = options.jwksCooldownDuration ?? 30_000;
+  if (!Number.isSafeInteger(cooldownDuration) || cooldownDuration < 0 || cooldownDuration > 5 * 60_000) {
+    throw new Error("DII service JWKS cooldown duration must be between 0 and 5 minutes.");
+  }
+  const jwks = createRemoteJWKSet(jwksUrl, { cooldownDuration });
+  return async (token) => {
+    const { payload } = await jwtVerify(token, jwks, {
+      issuer,
+      audience,
+      algorithms: ["RS256", "ES256"],
+      clockTolerance: 5,
+    });
+    return payload;
+  };
+}
