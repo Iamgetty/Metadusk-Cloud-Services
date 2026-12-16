@@ -1,85 +1,59 @@
 # ADR 0001: Customer machine-identity issuer ownership for MIS
 
-- **Status:** PROPOSED — decision required; not approved
-- **Date opened:** 2026-12-13
-- **Decision owners:** MIVC/DII, MAS and MCS
-- **Affected product:** Metadusk Identity Storage (MIS)
+- **Status:** DECIDED — MAS is the issuer for Metadusk-owned machine applications; implementation contract and production qualification remain pending.
+- **Decision clarified:** 2026-12-16
+- **Decision owner:** Metadusk corporate owner.
+- **Implementing divisions:** MIVC/DII, MAS and MCS.
 
-## Context
+## Context and ownership
 
-MIS requires a trusted machine-to-machine access token. The token must carry an application subject, the MCS-provisioned MIS tenant binding and the approved MIS record scopes. MIS validates the token signature, issuer, audience, time claims and scopes; it does not authenticate applications, register credentials or decide identity authorization.
+MIS requires a trusted machine-to-machine access token carrying the application subject, MCS-provisioned MIS tenant binding and approved MIS scopes.
 
-The current architecture documents a responsibility boundary but identifies conflicting evidence: the MIVC DII repository contains OAuth/OIDC and token-related implementation, while the MAS charter assigns authentication and token issuance to MAS. Repository implementation alone is not authority to select a production issuer.
+The corporate ownership boundary is:
 
-No issuer, API endpoint, client-credential workflow, production JWKS URL or production audience is configured in MIS. This ADR must be approved before a direct provider integration is built.
+- MIVC/DII owns identity authority, identity records and lifecycle, identity policy, application/organisation relationships, tenant binding and authorization/scope grants.
+- MAS owns authentication mechanisms, authenticators, authentication sessions and token services.
+- MCS operates MIS and validates service tokens against configured issuer, audience and JWKS.
 
-## Decision required
+## Decision
 
-Select the authoritative machine-token issuer and define how the DII-owned application/tenant authorization binding is conveyed to that issuer and then to MIS.
+**Option A is selected for Metadusk-owned machine applications: MAS is the authoritative machine-token issuer.**
 
-## Options
+1. DII remains authoritative for application registration, organisation/application relationships, MIS tenant binding, roles, permissions and approved scope grants.
+2. DII supplies a verified, versioned application-to-tenant/scope authorization hand-off to MAS.
+3. MAS authenticates the registered machine application and issues a short-lived signed service token using approved signing and key-rotation controls.
+4. MIS validates the MAS-issued token using its separately configured issuer, audience and JWKS settings.
+5. The verified subject, tenant_id and scope/scp claims establish the service principal, tenant and permitted MIS operations. Request-body tenant IDs are only compared with the verified claim and never establish authorization.
 
-### A. MAS is the sole Metadusk machine-token issuer
+Customer-owned applications may use a separately approved customer issuer after onboarding. That does not replace MAS for Metadusk-owned machine applications. Option B (DII as the issuer with delegated MAS signing) is not selected because it blurs the documented issuer boundary.
 
-- DII remains authoritative for application registration, organisation/application relationships, MIS tenant binding, roles, permissions and scope grants.
-- MAS authenticates the registered machine application and issues the short-lived signed token.
-- MAS obtains or validates the DII-approved tenant binding and scopes through an approved API/event/delegation contract.
-- MIS trusts only the approved MAS issuer and its published JWKS for Metadusk machine applications.
+## Remaining implementation contract
 
-**Requires:** an approved DII-to-MAS authorization hand-off, issuer contract, revocation propagation and audit correlation.
+The following remain required before activation:
 
-### B. DII issues application access tokens under delegated MAS authentication
+- Versioned DII-to-MAS machine-client enrollment and application/tenant/scope authorization hand-off.
+- MAS token issuance endpoint, client authentication method and response contract.
+- Exact issuer/audience and required claims: iss, sub, aud, tenant_id, scope/scp, iat, nbf, exp, jti and kid.
+- Signing-key custody, JWKS publication, rotation overlap and emergency compromise handling.
+- Application disablement, tenant suspension, scope reduction and revocation propagation.
+- Token refresh/renewal for DII's MIS client; no long-lived static bearer token.
+- Audit correlation across DII authorization, MAS issuance and MIS validation.
+- MCS private-network, monitoring, incident and support ownership.
 
-- DII remains authoritative for identity/application/tenant relationships and authorization.
-- MAS supplies the authentication mechanism and token-signing/issuance capability under an explicitly delegated architecture.
-- The parties must define which system is the legal and operational issuer, which issuer claim is used, who operates signing keys and who handles revocation.
+## Required evidence
 
-**Requires:** an approved delegation model, signing-key custody/rotation rules, issuer metadata and operational ownership.
+1. DII-to-MAS hand-off and token-client contracts are versioned and reviewed.
+2. MAS issuer and JWKS are deployed in isolated non-production.
+3. MCS security approves issuer, audience, JWKS, token lifetime, rotation, revocation and private-network requirements.
+4. Tenant suspension and application/scope changes propagate to DII authorization and MAS issuance.
+5. Positive, negative, cross-tenant, scope, expiry, key-rotation, revocation and issuer-outage tests pass.
+6. Support and incident owners are named.
 
-### C. External customer OIDC/OAuth issuer
+## Consequences while implementation is pending
 
-- An organisation may use its own approved machine-identity provider.
-- DII (or another approved authority) supplies the verified application-to-MIS-tenant binding and allowed scopes.
-- MCS approves each issuer registration and MIS validates only the configured issuer/JWKS/audience tuple.
-
-**Requires:** issuer onboarding, tenant-binding attestation, key rotation, revocation and support controls. This option does not replace the Metadusk internal issuer decision for Metadusk-owned machine applications.
-
-## Non-negotiable MIS contract
-
-Regardless of the selected option:
-
-- The issuer and audience are exact configured values.
-- The subject identifies a registered client application.
-- The tenant_id claim is an opaque tenant identifier bound by the trusted authority to the approved MIS tenant.
-- The scope/scp claim contains only approved values such as mis.records.read and mis.records.write.
-- Tokens are signed with an approved asymmetric algorithm; MIS currently allows RS256 and ES256.
-- The issuer publishes an HTTPS JWKS endpoint with stable key IDs and a rotation overlap policy.
-- Token expiry, not-before, clock skew, cache behavior, revocation and emergency key compromise procedures are documented.
-- MIS never accepts a tenant ID from a request body, query parameter or untrusted header.
-- Customer tokens are never accepted by the separate MCS internal control-plane listener.
-- No password, client secret, private signing key, refresh token or access token is stored in MIS.
-
-## Required approvals and evidence
-
-The ADR is not approved until all of the following are recorded:
-
-1. MIVC/DII owner confirms the authoritative application/organisation/tenant binding and scope-grant interface.
-2. MAS owner confirms whether it is the issuer or delegated issuer, plus signing-key and revocation ownership.
-3. MCS security approves issuer, audience, JWKS, token lifetime, rotation overlap and private-network requirements.
-4. MCS product/operations confirms tenant onboarding, suspension and deletion propagation to application authorization.
-5. A non-production environment supplies test applications and tenants for positive, negative, expiry, rotation and revocation conformance tests.
-6. Support and incident owners are named for compromised credentials, stale tenant bindings and issuer outage.
-
-## Consequences while pending
-
-- MIS remains provider-neutral and its generic JWT/JWKS verifier may be tested with synthetic issuers.
-- Do not hardcode DII or MAS URLs, issuer strings, audiences, scopes beyond the MIS API contract, or undocumented endpoints.
+- MIS remains provider-neutral; its generic JWT/JWKS verifier may be tested with synthetic issuers only.
+- Do not hardcode DII or MAS URLs, issuer strings, audiences, production JWKS URLs or undocumented endpoints.
 - Do not create or distribute machine credentials from MIS.
-- Stage 2.5 remains incomplete until the ADR is approved and a real non-production integration passes.
+- The DII metadata route remains disabled unless a complete operation registry, MAS-backed authentication and live readiness are supplied.
+- Ownership is decided; the DII-to-MAS API contract, real issuer/JWKS configuration and non-production conformance remain incomplete.
 - This ADR does not authorize AWS provisioning, secret creation, deployment or production activation.
-
-## Decision record
-
-**Decision:** Pending.  
-**Approver(s):** Pending MIVC/DII, MAS and MCS sign-off.  
-**Evidence/links:** To be added after the approved contract and non-production conformance run exist.
