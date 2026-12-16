@@ -14,6 +14,7 @@ import { DynamoDbOrganisationReviewRepository, OrganisationReviewService } from 
 import { DynamoDbUsageReconciliationRepository, UsageReconciliationService } from "../src/usage-reconciliation.js";
 import { DynamoDbUsageRepository, IdempotencyConflictError } from "../src/usage-metering.js";
 import { DynamoDbUsageOutboxRepository, UsageDeadLetterReplayService } from "../src/usage-outbox.js";
+import { DynamoDbUsageOutboxCheckpointStore } from "../src/usage-outbox-scheduler.js";
 import { DynamoDbTenantRateLimiter, TenantRateLimitExceededError } from "../src/distributed-rate-limit.js";
 import { DynamoDbWarmStorageMover } from "../src/dynamodb-warm-storage.js";
 import { DynamoDbArchiveManifestRepository } from "../src/storage-archive-manifest.js";
@@ -58,6 +59,66 @@ test("DynamoDB Local qualifies hot CRUD, usage idempotency, atomic warm move and
   }
   await createTable(hotTable);
   await createTable(warmTable);
+
+  const checkpointStore = new DynamoDbUsageOutboxCheckpointStore(document, hotTable);
+  const checkpointTenant = `tnt_${"d".repeat(32)}`;
+  const workerA = "scheduler_worker_a_1234567890";
+  const workerB = "scheduler_worker_b_1234567890";
+  const leaseStart = "2026-12-13T01:00:00.000Z";
+  const leaseExpiry = "2026-12-13T01:02:00.000Z";
+  assert.equal(await checkpointStore.acquireTenantLease(
+    checkpointTenant, workerA, leaseStart, leaseExpiry,
+  ), true);
+  assert.equal(await checkpointStore.acquireTenantLease(
+    checkpointTenant, workerB, leaseStart, leaseExpiry,
+  ), false, "a second worker cannot take an active tenant lease");
+  const firstCheckpoint = await checkpointStore.loadTenantCheckpoint(checkpointTenant);
+  assert.equal(firstCheckpoint.revision, 1);
+  const firstCursor = {
+    PK: `TENANT#${checkpointTenant}`,
+    SK: "USAGE_EVENT#local-page-0001",
+  };
+  const persistedCheckpoint = await checkpointStore.saveTenantCheckpoint(
+    firstCheckpoint, workerA, "2026-12-13T01:00:30.000Z", firstCursor,
+  );
+  assert.equal(persistedCheckpoint.revision, 2);
+  assert.equal((await checkpointStore.loadTenantCheckpoint(checkpointTenant)).cursor?.SK, firstCursor.SK);
+  assert.equal(await checkpointStore.renewTenantLease(
+    checkpointTenant, workerA, "2026-12-13T01:01:00.000Z", "2026-12-13T01:03:00.000Z",
+  ), true);
+  assert.equal(await checkpointStore.renewTenantLease(
+    checkpointTenant, workerB, "2026-12-13T01:01:00.000Z", "2026-12-13T01:03:00.000Z",
+  ), false, "only the current lease owner can renew");
+  await checkpointStore.releaseTenantLease(checkpointTenant, workerA);
+  assert.equal(await checkpointStore.acquireTenantLease(
+    checkpointTenant, workerB, "2026-12-13T01:04:00.000Z", "2026-12-13T01:06:00.000Z",
+  ), true, "a released tenant lease can be acquired by the next worker");
+  const secondCheckpoint = await checkpointStore.loadTenantCheckpoint(checkpointTenant);
+  assert.equal(secondCheckpoint.cursor?.SK, firstCursor.SK, "cursor survives process/worker handoff");
+  assert.equal(secondCheckpoint.revision, 3);
+  await assert.rejects(
+    checkpointStore.saveTenantCheckpoint(
+      firstCheckpoint, workerB, "2026-12-13T01:04:30.000Z",
+      { PK: `TENANT#${checkpointTenant}`, SK: "USAGE_EVENT#stale-page" },
+    ),
+    (error: unknown) => error instanceof Error &&
+      (error.name === "ConditionalCheckFailedException" || error.name === "TransactionCanceledException"),
+    "stale checkpoint revisions cannot overwrite a newer cursor",
+  );
+  assert.equal(await checkpointStore.acquireTenantLease(
+    checkpointTenant, workerA, "2026-12-13T01:05:00.000Z", "2026-12-13T01:07:00.000Z",
+  ), false, "the current worker's lease remains exclusive");
+  const interruptedTenant = `tnt_${"e".repeat(32)}`;
+  assert.equal(await checkpointStore.acquireTenantLease(
+    interruptedTenant, workerA, "2026-12-13T02:00:00.000Z", "2026-12-13T02:01:00.000Z",
+  ), true);
+  assert.equal(await checkpointStore.acquireTenantLease(
+    interruptedTenant, workerB, "2026-12-13T02:02:00.000Z", "2026-12-13T02:04:00.000Z",
+  ), true, "an interrupted worker's expired lease can be recovered");
+  assert.equal(await checkpointStore.renewTenantLease(
+    interruptedTenant, workerA, "2026-12-13T02:02:30.000Z", "2026-12-13T02:04:30.000Z",
+  ), false, "the expired worker cannot renew after recovery");
+  await checkpointStore.releaseTenantLease(interruptedTenant, workerB);
   t.after(async () => {
     await Promise.all([hotTable, warmTable].map(async (TableName) => {
       try { await client.send(new DeleteTableCommand({ TableName })); } catch { /* already removed */ }

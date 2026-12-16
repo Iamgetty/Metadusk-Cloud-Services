@@ -72,6 +72,9 @@ export class DynamoDbArchiveManifestRepository implements ArchiveManifestReposit
     readonly recordId: string;
     readonly recordVersion: number;
     readonly transitionId: string;
+    readonly archiveRef: string;
+    readonly digest: string;
+    readonly storageClass: "S3_GLACIER_FLEXIBLE_RETRIEVAL" | "S3_GLACIER_DEEP_ARCHIVE";
     readonly restoreAvailableUntil: number;
   }): Promise<void> {
     await this.client.send(new TransactWriteCommand({
@@ -83,9 +86,17 @@ export class DynamoDbArchiveManifestRepository implements ArchiveManifestReposit
               PK: "TENANT#" + input.tenantId + "#IDENTITY#" + input.identityId,
               SK: "RECORD#" + input.recordId,
             },
-            ConditionExpression: "entityType = :recordType AND #version = :version",
+            ConditionExpression: "entityType = :recordType AND #version = :version AND storageState = :archived AND archiveTransitionId = :transitionId AND archiveRef = :archiveRef AND archiveDigest = :digest AND archiveStorageClass = :storageClass",
             ExpressionAttributeNames: { "#version": "version" },
-            ExpressionAttributeValues: { ":recordType": "IDENTITY_RECORD", ":version": input.recordVersion },
+            ExpressionAttributeValues: {
+              ":recordType": "IDENTITY_RECORD",
+              ":version": input.recordVersion,
+              ":archived": "ARCHIVED",
+              ":transitionId": input.transitionId,
+              ":archiveRef": input.archiveRef,
+              ":digest": input.digest,
+              ":storageClass": input.storageClass,
+            },
           },
         },
         {
@@ -96,13 +107,15 @@ export class DynamoDbArchiveManifestRepository implements ArchiveManifestReposit
               SK: "LIFECYCLE_ARCHIVE#IDENTITY#" + input.identityId + "#RECORD#" + input.recordId,
             },
             UpdateExpression: "SET #state = :available, restoreAvailableUntil = :until, restoredAt = :now",
-            ConditionExpression: "entityType = :manifestType AND transitionId = :transitionId AND recordVersion = :version AND #state IN (:pending, :archived, :restoring, :available)",
+            ConditionExpression: "entityType = :manifestType AND transitionId = :transitionId AND recordVersion = :version AND archiveRef = :archiveRef AND digest = :digest AND storageClass = :storageClass AND #state IN (:archived, :restoring, :available) AND (attribute_not_exists(restoreAvailableUntil) OR restoreAvailableUntil <= :until)",
             ExpressionAttributeNames: { "#state": "state" },
             ExpressionAttributeValues: {
               ":manifestType": "MIS_ARCHIVE_MANIFEST",
               ":transitionId": input.transitionId,
               ":version": input.recordVersion,
-              ":pending": "ARCHIVE_PENDING_CLEANUP",
+              ":archiveRef": input.archiveRef,
+              ":digest": input.digest,
+              ":storageClass": input.storageClass,
               ":archived": "ARCHIVED",
               ":restoring": "RESTORING",
               ":available": "AVAILABLE",

@@ -57,7 +57,7 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
     private readonly tableName: string,
     private readonly archive: Pick<S3GlacierArchiveObjectStore, "writeDestination" | "readDestination">,
     private readonly now: () => Date = () => new Date(),
-    private readonly archiveReads?: Pick<DynamoDbArchivedRecordRepository, "readRecord" | "rehydrate">,
+    private readonly archiveReads?: Pick<DynamoDbArchivedRecordRepository, "verifyPendingArchivePointer">,
   ) {
     if (!tableName.trim()) throw new Error("MIS table name is required.");
   }
@@ -304,6 +304,24 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
       throw new Error("TRANSITION_SOURCE_NOT_PENDING_CLEANUP");
     }
 
+    // Resolve the pending source pointer through the same manifest repository
+    // used by customer archive reads. This is metadata-only: it must not issue
+    // an S3 GetObject or trigger a paid/async Glacier restore.
+    const pointerVerified = await this.archiveReads.verifyPendingArchivePointer({
+      tenantId,
+      identityId,
+      recordId,
+      version: source.version,
+      storageState: source.storageState,
+      archiveRef: source.archiveRef,
+      archiveDigest: source.archiveDigest,
+      archiveTransitionId: source.archiveTransitionId,
+      archiveStorageClass: source.archiveStorageClass,
+    });
+    if (!pointerVerified) {
+      throw new Error("ARCHIVE_READ_PATH_PREFLIGHT_FAILED");
+    }
+
     const now = this.now();
     const nowEpoch = Math.floor(now.getTime() / 1000);
     const timestamp = now.toISOString();
@@ -335,12 +353,13 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
               TableName: this.tableName,
               Key: key,
               UpdateExpression: "SET storageState = :archived, archiveCleanedAt = :now REMOVE #data",
-              ConditionExpression: "#version = :version AND storageState = :pending AND archiveTransitionId = :transitionId AND archiveDigest = :digest AND archiveRef = :archiveRef",
+              ConditionExpression: "#version = :version AND storageState = :pending AND archiveTransitionId = :transitionId AND archiveDigest = :digest AND archiveRef = :archiveRef AND archiveStorageClass = :storageClass",
               ExpressionAttributeNames: { "#version": "version", "#data": "data" },
               ExpressionAttributeValues: {
                 ":archived": "ARCHIVED", ":pending": "ARCHIVE_PENDING_CLEANUP",
                 ":version": input.expectedVersion, ":transitionId": input.transitionId,
-                ":digest": source.archiveDigest, ":archiveRef": source.archiveRef, ":now": timestamp,
+                ":digest": source.archiveDigest, ":archiveRef": source.archiveRef,
+                ":storageClass": destination, ":now": timestamp,
               },
             },
           },
@@ -349,13 +368,14 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
               TableName: this.tableName,
               Key: manifestKey(tenantId, identityId, recordId),
               UpdateExpression: "SET #state = :archived, archivedAt = :now",
-              ConditionExpression: "entityType = :manifestType AND #state = :pending AND transitionId = :transitionId AND recordVersion = :version AND digest = :digest",
+              ConditionExpression: "entityType = :manifestType AND #state = :pending AND transitionId = :transitionId AND recordVersion = :version AND digest = :digest AND archiveRef = :archiveRef AND storageClass = :storageClass",
               ExpressionAttributeNames: { "#state": "state" },
               ExpressionAttributeValues: {
                 ":manifestType": "MIS_ARCHIVE_MANIFEST",
                 ":archived": "ARCHIVED", ":pending": "ARCHIVE_PENDING_CLEANUP",
                 ":transitionId": input.transitionId, ":version": input.expectedVersion,
-                ":digest": source.archiveDigest, ":now": timestamp,
+                ":digest": source.archiveDigest, ":archiveRef": source.archiveRef,
+                ":storageClass": destination, ":now": timestamp,
               },
             },
           },
@@ -365,10 +385,26 @@ export class DynamoDbStorageTransitionRepository implements StorageTransitionRep
     } catch (error) {
       if (error instanceof Error && error.name === "TransactionCanceledException") {
         const latest = await this.client.send(new GetCommand({ TableName: this.tableName, Key: key, ConsistentRead: true }));
-        if (latest.Item?.storageState === "ARCHIVED" &&
-            latest.Item.version === input.expectedVersion &&
-            latest.Item.archiveTransitionId === input.transitionId &&
-            latest.Item.archiveDigest === source.archiveDigest) return "DELETED";
+        const latestManifest = await this.client.send(new GetCommand({
+          TableName: this.tableName,
+          Key: manifestKey(tenantId, identityId, recordId),
+          ConsistentRead: true,
+        }));
+        const committedSource = latest.Item;
+        const committedManifest = latestManifest.Item;
+        if (committedSource?.storageState === "ARCHIVED" &&
+            committedSource.version === input.expectedVersion &&
+            committedSource.archiveTransitionId === input.transitionId &&
+            committedSource.archiveDigest === source.archiveDigest &&
+            committedSource.archiveRef === source.archiveRef &&
+            committedSource.archiveStorageClass === destination &&
+            committedManifest?.entityType === "MIS_ARCHIVE_MANIFEST" &&
+            committedManifest.state === "ARCHIVED" &&
+            committedManifest.transitionId === input.transitionId &&
+            committedManifest.recordVersion === input.expectedVersion &&
+            committedManifest.digest === source.archiveDigest &&
+            committedManifest.archiveRef === source.archiveRef &&
+            committedManifest.storageClass === destination) return "DELETED";
       }
       throw error;
     }

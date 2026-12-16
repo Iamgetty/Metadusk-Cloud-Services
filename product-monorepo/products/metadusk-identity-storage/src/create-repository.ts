@@ -1,10 +1,15 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { randomUUID } from "node:crypto";
 import { createMcsJwtVerifier } from "./auth.js";
 import { createMisInternalControlPlaneServer } from "./internal-control-plane-server.js";
 import { S3Client } from "@aws-sdk/client-s3";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { DynamoDbTenantRateLimiter } from "./distributed-rate-limit.js";
 import { HttpUsageEventSink } from "./http-usage-event-sink.js";
+import { readUsageSinkRuntimeConfig } from "./usage-sink-config.js";
+import { HttpMcsTenantInventoryProvider, readMcsTenantInventoryConfig } from "./mcs-tenant-inventory-provider.js";
+import { readUsageOutboxSchedulerConfig } from "./usage-outbox-scheduler-config.js";
+import { DynamoDbUsageOutboxCheckpointStore, UsageOutboxScheduler } from "./usage-outbox-scheduler.js";
 import { DynamoDbIdentityRecordRepository } from "./dynamodb-identity-record-repository.js";
 import { DynamoDbArchivedRecordRepository } from "./dynamodb-archived-record.js";
 import { DynamoDbTenantMetadataRepository, TenantControlPlaneService } from "./tenant-control-plane.js";
@@ -188,16 +193,65 @@ export function createTenantControlPlaneService() {
 
 
 /**
+ * Constructs the MCS-invoked usage scheduler only when explicitly enabled.
+ * Disabled is the default. Enabling requires separately supplied MCS sink and
+ * authoritative tenant-inventory endpoint credentials; this function never
+ * starts a timer, binds a listener or provisions AWS resources.
+ */
+export function createMcsUsageOutboxScheduler() {
+  const config = readUsageOutboxSchedulerConfig();
+  if (!config.enabled) return undefined;
+
+  const sinkConfig = readUsageSinkRuntimeConfig();
+  if (!sinkConfig) {
+    throw new Error("Enabled MCS usage scheduler requires an approved usage sink configuration.");
+  }
+  const inventoryConfig = readMcsTenantInventoryConfig();
+  if (!inventoryConfig) {
+    throw new Error("Enabled MCS usage scheduler requires an approved MCS tenant inventory provider.");
+  }
+
+  const client = createDocumentClient();
+  const tableName = requiredTableName();
+  const sink = new HttpUsageEventSink(
+    sinkConfig.endpoint.href,
+    sinkConfig.bearerToken,
+    sinkConfig.timeoutMs,
+  );
+  const runner = new UsageOutboxRunner(
+    new DynamoDbUsageOutboxRepository(client, tableName),
+    sink,
+  );
+  const scheduler = new UsageOutboxScheduler(
+    runner,
+    new DynamoDbUsageOutboxCheckpointStore(client, tableName),
+    {
+      // Unique per process instance; invocation lease tokens are unique again per tenant attempt.
+      owner: `mis_scheduler_${randomUUID()}`,
+      maxTenantsPerRun: config.maxTenantsPerRun,
+      leaseMilliseconds: config.leaseMilliseconds,
+    },
+  );
+  return {
+    scheduler,
+    inventoryProvider: new HttpMcsTenantInventoryProvider(inventoryConfig),
+    config,
+  };
+}
+
+/**
  * Creates the separate MCS-only HTTP control-plane listener.
  * It is intentionally not auto-started and must be bound behind private networking.
  */
 export function createInternalControlPlaneServer() {
+  const usageOutboxScheduler = createMcsUsageOutboxScheduler();
   return createMisInternalControlPlaneServer({
     tenants: createTenantControlPlaneService(),
     lifecyclePolicies: createLifecyclePolicyControlPlane(),
     usageDeadLetters: createUsageDeadLetterReplayService(),
     usageReconciliation: createUsageReconciliationService(),
     usageReporting: createUsageReportingService(),
+    ...(usageOutboxScheduler ? { usageOutboxScheduler } : {}),
     verifyMcsToken: createMcsJwtVerifier(),
   });
 }

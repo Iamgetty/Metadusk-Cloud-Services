@@ -9,7 +9,7 @@ MIS is a managed, multi-tenant store for approved identity-related records and m
 ## Responsibilities and boundaries
 
 - MCS owns engineering, operations, availability, pricing, support and product lifecycle.
-- MIVC may integrate through optional, explicit, versioned provider contracts; MIS is not mandatory.
+- DII integrates through explicit, versioned provider contracts. MIS must be a supported and qualified selectable option in the DII launch release, but remains optional per customer and is not a universal runtime dependency.
 - DII (Metadusk Identity) and MTS (Metadusk Trust Services) remain separate.
 - MIS is not an identity provider, IAM/authentication platform, verification decision engine or credential vault.
 - Tenant identity is derived from verified server-side authentication context.
@@ -31,9 +31,9 @@ Delivery is governed by three programmes: Programme 1 (Stages 0–4: Foundation 
 
 ## Current implementation
 
-The open PR #6 branch contains a tenant-scoped record API, JWT/JWKS authentication, DynamoDB hot-store adapter, separate MCS operator API with two-person tenant activation and transactional audit, tenant-wide distributed rate limiting, atomic usage/storage quotas, sanitized usage outbox with generic HTTPS sink adapter and audited dead-letter replay, suspended-tenant usage-counter reconciliation with audit history, lifecycle policy/activity/inventory/backfill, durable archival transitions, S3 Glacier adapter, archive-aware customer reads, warm/cold rehydration, restore API/ledger/worker, bounded restore-expiry worker and an MCS-approved-rate-card cost estimator.
+The stacked MIS implementation PR chain #5–#12 contains the tenant-scoped record API, JWT/JWKS authentication, DynamoDB hot-store adapter, separate MCS operator API with two-person tenant activation and transactional audit, tenant-wide distributed rate limiting, atomic usage/storage quotas, sanitized usage outbox with generic HTTPS sink adapter and audited dead-letter replay, suspended-tenant usage-counter reconciliation with audit history, lifecycle policy/activity/inventory/backfill, durable archival transitions, S3 Glacier adapter, archive-aware customer reads, warm/cold rehydration, restore API/ledger/worker, bounded restore-expiry worker and an MCS-approved-rate-card cost estimator. PR #12 adds durable usage-outbox checkpoints, MCS tenant-inventory integration, scheduler recovery/fairness and the MCS operations runbook.
 
-This is implementation code, not proof of a production service. Remaining Programme 1 gaps include the DII/MAS issuer ownership decision and integration, external organisation review workflow, exact historical write-response replay after a later record version supersedes the result, approved usage endpoint and scheduler/inventory, retrieval rate-card approval and customer quote acknowledgement, warm/cold AWS resources and real AWS qualification. Retention/export/deletion, production security and operational qualification remain later programme gates.
+This is implementation code, not proof of a production service. Remaining Programme 1 gaps include the approved MAS issuer integration and DII-to-MAS authorization hand-off, external organisation review workflow, exact historical write-response replay after a later record version supersedes the result, approved usage endpoint and scheduler/inventory, retrieval rate-card approval and customer quote acknowledgement, warm/cold AWS resources and real AWS qualification. Retention/export/deletion, production security and operational qualification remain later programme gates.
 
 ## AWS boundary
 
@@ -46,4 +46,4 @@ The existing DynamoDB hot table `mis-identity-records` was inspected read-only o
 - `npm run build`
 - `npm test`
 
-See [API Operations](docs/API-OPERATIONS.md), [Usage Metering and Quotas](docs/USAGE-METERING-AND-QUOTAS.md) and [Usage Event Sink Contract](docs/USAGE-EVENT-SINK-CONTRACT.md) for runtime configuration and worker contracts. CI status is tracked on the current PR #6 head; passing repository tests, including DynamoDB Local, does not constitute real AWS integration or production-readiness evidence.
+See [API Operations](docs/API-OPERATIONS.md), [Usage Metering and Quotas](docs/USAGE-METERING-AND-QUOTAS.md), [Usage Event Sink Contract](docs/USAGE-EVENT-SINK-CONTRACT.md), [MCS Usage Outbox Scheduler Runbook](docs/USAGE-OUTBOX-SCHEDULER-RUNBOOK.md) and the [MCS Operations Approval and Integration Contract](docs/MCS-OPERATIONS-APPROVAL-AND-INTEGRATION.md) for runtime configuration, approved ownership and activation gates. CI status is tracked on the current PR #12 head; passing repository tests, including DynamoDB Local, does not constitute real AWS integration or production-readiness evidence.

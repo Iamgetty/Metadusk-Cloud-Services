@@ -5,6 +5,8 @@ import { readFile } from "node:fs/promises";
 
 const openapi = await readFile(new URL("../api/openapi.yaml", import.meta.url), "utf8");
 const server = await readFile(new URL("../src/api-server.ts", import.meta.url), "utf8");
+const mcsOpenapi = await readFile(new URL("../docs/MCS-INTERNAL-CONTROL-PLANE-OPENAPI.yaml", import.meta.url), "utf8");
+const internalServer = await readFile(new URL("../src/internal-control-plane-server.ts", import.meta.url), "utf8");
 
 const operations = [
   { path: "/healthz", method: "get", id: "healthCheck", route: /request\.method === "GET" && request\.url === "\/healthz"/ },
@@ -37,6 +39,37 @@ test("OpenAPI operations are unique, documented and implemented by the HTTP serv
     }
     assert.match(server, operation.route, `HTTP handler missing for ${operation.id}`);
   }
+});
+
+test("private MCS OpenAPI documents the authenticated usage scheduler invocation boundary", () => {
+  const document = parse(mcsOpenapi) as {
+    security?: Array<Record<string, string[]>>;
+    paths?: Record<string, {
+      post?: {
+        operationId?: string;
+        description?: string;
+        requestBody?: {
+          required?: boolean;
+          content?: Record<string, { schema?: { type?: string; additionalProperties?: boolean; properties?: Record<string, unknown> } }>;
+        };
+        responses?: Record<string, unknown>;
+      };
+    }>;
+  };
+  assert.deepEqual(document.security, [{ mcsBearer: [] }]);
+  const operation = document.paths?.["/internal/v1/usage-outbox/scheduler/run"]?.post;
+  assert.ok(operation);
+  assert.equal(operation.operationId, "runUsageOutboxScheduler");
+  assert.match(operation.description ?? "", /mcs\.mis\.usage\.scheduler\.invoke/);
+  assert.equal(operation.requestBody?.required, true);
+  const body = operation.requestBody?.content?.["application/json"]?.schema;
+  assert.equal(body?.type, "object");
+  assert.equal(body?.additionalProperties, false);
+  assert.deepEqual(body?.properties, {});
+  for (const code of ["200", "400", "401", "403", "500", "503"]) {
+    assert.ok(operation.responses?.[code], `Scheduler operation must document HTTP ${code}`);
+  }
+  assert.match(internalServer, /url\.pathname === "\/internal\/v1\/usage-outbox\/scheduler\/run" && request\.method === "POST"/);
 });
 
 test("OpenAPI path parameters are declared as required path parameters", () => {

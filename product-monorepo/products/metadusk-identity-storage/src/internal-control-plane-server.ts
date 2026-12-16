@@ -15,8 +15,10 @@ import {
   LifecyclePolicyConflictError,
   type SubmitLifecyclePolicyInput,
 } from "./lifecycle-policy-control-plane.js";
-import type { UsageDeadLetterReplayService } from "./usage-outbox.js";
+import type { UsageDeadLetterReplayService, UsageDeadLetterReviewService, UsageOutboxCursor } from "./usage-outbox.js";
 import type { UsageReconciliationService } from "./usage-reconciliation.js";
+import type { UsageOutboxScheduler, UsageOutboxTenantScheduleResult, UsageTenantInventoryProvider } from "./usage-outbox-scheduler.js";
+import type { UsageOutboxSchedulerRuntimeConfig } from "./usage-outbox-scheduler-config.js";
 import { UsageReportingAuthorizationError, UsageReportingTenantNotFoundError, type UsageReportingService } from "./usage-reporting.js";
 import {
   OrganisationReviewAuthorizationError,
@@ -118,8 +120,14 @@ export function createMisInternalControlPlaneServer(options: {
   readonly verifyMcsToken: TokenVerifier;
   readonly lifecyclePolicies?: DynamoDbLifecyclePolicyControlPlane;
   readonly usageDeadLetters?: UsageDeadLetterReplayService;
+  readonly usageDeadLetterReview?: UsageDeadLetterReviewService;
   readonly usageReconciliation?: UsageReconciliationService;
   readonly usageReporting?: UsageReportingService;
+  readonly usageOutboxScheduler?: {
+    readonly scheduler: UsageOutboxScheduler;
+    readonly inventoryProvider: UsageTenantInventoryProvider;
+    readonly config: UsageOutboxSchedulerRuntimeConfig;
+  };
   readonly organisationReviews?: OrganisationReviewService;
   readonly audit?: (event: {
     readonly action: "tenant.provisioned" | "tenant.read" | "tenant.status_changed" | "tenant.audit_read" | "tenant.usage_read";
@@ -132,6 +140,47 @@ export function createMisInternalControlPlaneServer(options: {
     try {
       const context = await authenticateMcsBearer(request.headers.authorization, options.verifyMcsToken);
       const url = new URL(request.url ?? "/", "http://mis.internal");
+      if (url.pathname === "/internal/v1/usage-outbox/scheduler/run" && request.method === "POST") {
+        if (!context.scopes.includes("mcs.mis.usage.scheduler.invoke")) {
+          throw Object.assign(new Error("MCS usage scheduler invocation scope is required."), { statusCode: 403 });
+        }
+        const configured = options.usageOutboxScheduler;
+        if (!configured || configured.config.enabled !== true ||
+            !Number.isSafeInteger(configured.config.maxTenantsPerRun) ||
+            Number(configured.config.maxTenantsPerRun) < 1 || Number(configured.config.maxTenantsPerRun) > 100 ||
+            !Number.isSafeInteger(configured.config.leaseMilliseconds) ||
+            Number(configured.config.leaseMilliseconds) < 65_000 || Number(configured.config.leaseMilliseconds) > 900_000 ||
+            !configured.scheduler.matchesRuntimeBounds(
+              Number(configured.config.maxTenantsPerRun),
+              Number(configured.config.leaseMilliseconds),
+            )) {
+          respond(response, 503, { error: "usage_scheduler_unavailable" });
+          return;
+        }
+        // The caller supplies no tenant IDs or scheduler options. Inventory is
+        // obtained only from the injected MCS-owned provider after authentication.
+        exactObject(await readBody(request), []);
+        let results: readonly UsageOutboxTenantScheduleResult[];
+        try {
+          results = await configured.scheduler.runOnceForMcs(context, configured.inventoryProvider);
+        } catch {
+          // Provider and scheduler exceptions may originate in injected integrations.
+          // Never reflect their raw messages into internal logs or HTTP responses.
+          throw new Error("MCS usage scheduler invocation failed.");
+        }
+        const summary = {
+          attempted: results.length,
+          processed: results.filter((item) => item.status === "PROCESSED").length,
+          leaseBusy: results.filter((item) => item.status === "LEASE_BUSY").length,
+          failed: results.filter((item) => item.status === "FAILED").length,
+        };
+        respond(response, 200, {
+          invocation: { actorId: context.actorId, completedAt: new Date().toISOString() },
+          summary,
+          results: results.map(({ tenantId, status }) => ({ tenantId, status })),
+        });
+        return;
+      }
       if (url.pathname === "/internal/v1/organisation-reviews" && request.method === "POST") {
         if (!options.organisationReviews) {
           respond(response, 503, { error: "organisation_review_unavailable" });
@@ -248,6 +297,41 @@ export function createMisInternalControlPlaneServer(options: {
         if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
         const result = await options.usageDeadLetters.replay(context, tenantId, eventId);
         respond(response, result.replayed ? 202 : 409, result);
+        return;
+      }
+
+      const usageDeadLetterListMatch = url.pathname.match(/^\/internal\/v1\/tenants\/([^/]+)\/usage-events\/dead-letters$/);
+      if (request.method === "GET" && usageDeadLetterListMatch) {
+        if (!options.usageDeadLetterReview) {
+          respond(response, 503, { error: "usage_dead_letter_review_unavailable" });
+          return;
+        }
+        const tenantId = decodeURIComponent(usageDeadLetterListMatch[1] ?? "");
+        if (!TENANT_ID.test(tenantId)) throw Object.assign(new Error("tenantId is invalid."), { statusCode: 400 });
+        const rawLimit = url.searchParams.get("limit") ?? "25";
+        const limit = Number(rawLimit);
+        if (!/^\d+$/.test(rawLimit) || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+          throw Object.assign(new Error("limit must be an integer between 1 and 100."), { statusCode: 400 });
+        }
+        let cursor: UsageOutboxCursor | undefined;
+        const encodedCursor = url.searchParams.get("cursor");
+        if (encodedCursor) {
+          try {
+            const parsed = JSON.parse(Buffer.from(encodedCursor, "base64url").toString("utf8")) as Record<string, unknown>;
+            if (Object.keys(parsed).some(key => key !== "PK" && key !== "SK") ||
+                typeof parsed.PK !== "string" || typeof parsed.SK !== "string") throw new Error("invalid cursor");
+            cursor = { PK: parsed.PK, SK: parsed.SK };
+          } catch {
+            throw Object.assign(new Error("cursor must be a valid opaque continuation token."), { statusCode: 400 });
+          }
+        }
+        const result = await options.usageDeadLetterReview.list(context, tenantId, limit, cursor);
+        respond(response, 200, {
+          ...result,
+          nextCursor: result.nextCursor
+            ? Buffer.from(JSON.stringify(result.nextCursor), "utf8").toString("base64url")
+            : undefined,
+        });
         return;
       }
 

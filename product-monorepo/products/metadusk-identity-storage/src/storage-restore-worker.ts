@@ -10,6 +10,9 @@ export interface RestoreAvailabilityRepository {
     readonly recordId: string;
     readonly recordVersion: number;
     readonly transitionId: string;
+    readonly archiveRef: string;
+    readonly digest: string;
+    readonly storageClass: RestoreOperation["storageClass"];
     readonly restoreAvailableUntil: number;
   }): Promise<void>;
 }
@@ -103,6 +106,9 @@ export class StorageRestoreWorker {
         recordId: operation.recordId,
         recordVersion: operation.recordVersion,
         transitionId: operation.transitionId,
+        archiveRef: operation.archiveRef,
+        digest: operation.digest,
+        storageClass: operation.storageClass,
         restoreAvailableUntil: availableUntil,
       });
       const available = await this.ledger.markAvailable({

@@ -290,6 +290,11 @@ export class DynamoDbStorageRestoreLedger {
       }));
       return true;
     } catch (error) {
+      // A conditional failure may mean another worker already expired this
+      // operation. A lost response may also hide a committed update. Confirm
+      // the durable state before reporting the outcome.
+      const current = await this.get(input.tenantId, input.restoreId);
+      if (current?.status === "EXPIRED") return true;
       if (error instanceof Error && error.name === "ConditionalCheckFailedException") return false;
       throw error;
     }
